@@ -105,6 +105,7 @@ fn a_lost_file_reply_preserves_unknown_mutation_after_the_bytes_changed() -> Res
             &target.to_string_lossy(),
             "--from",
             &harness.path("source").to_string_lossy(),
+            "--create",
             "--json",
         ],
     )?;

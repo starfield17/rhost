@@ -75,7 +75,7 @@ impl Mcp {
         let response = self.answer(id)?;
         let envelope = response["result"]["structuredContent"].clone();
         let schema: Value =
-            serde_json::from_str(include_str!("../../schemas/result-v6.schema.json"))
+            serde_json::from_str(include_str!("../../schemas/result-v7.schema.json"))
                 .map_err(|e| e.to_string())?;
         let validator = jsonschema::validator_for(&schema).map_err(|e| e.to_string())?;
         assert!(validator.is_valid(&envelope), "{response}");
@@ -122,7 +122,7 @@ fn mcp_lists_typed_tools_and_returns_the_same_file_envelope() -> Result<(), Stri
     let written = m.call(
         3,
         "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":path,"content":"mcp\n"}}),
+        json!({"host":"gpu","params":{"path":path,"content":"mcp\n","create":true}}),
     )?;
     assert_eq!(written["data"]["mutation"], "applied");
     let read = m.call(
@@ -269,7 +269,7 @@ fn mcp_eof_stops_active_observers_and_never_submits_queued_work() -> Result<(), 
     m.start(
         30,
         "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":target,"content":"queued"}}),
+        json!({"host":"gpu","params":{"path":target,"content":"queued","create":true}}),
     )?;
     m.close()?;
     assert!(!target.exists(), "EOF must cancel queued submission");
@@ -316,7 +316,7 @@ fn a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns() -> Result
     m.start(
         30,
         "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":target,"content":"queued"}}),
+        json!({"host":"gpu","params":{"path":target,"content":"queued","create":true}}),
     )?;
     m.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":30}}))?;
     // The SDK deliberately suppresses responses after a cancellation notice.

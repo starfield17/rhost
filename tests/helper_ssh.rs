@@ -92,7 +92,7 @@ impl Host {
             .take()
             .ok_or("stdin")?
             .write_all(
-                json!({"schema_version":6,"operation":operation,"host":self.host,"params":params})
+                json!({"schema_version":7,"operation":operation,"host":self.host,"params":params})
                     .to_string()
                     .as_bytes(),
             )
@@ -109,7 +109,7 @@ impl Host {
                 String::from_utf8_lossy(&output.stderr)
             )
         })?;
-        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v6.schema.json"))
+        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v7.schema.json"))
             .map_err(|e| e.to_string())?;
         assert!(
             jsonschema::validator_for(&schema)
@@ -345,7 +345,7 @@ fn deadlines_and_inherited_pipes_have_bounded_observation() -> Result<(), String
     assert_eq!(final_page["stdout"]["incomplete"], true);
     h.ok(
         "fs.write",
-        json!({"path":format!("{}/release",h.root),"content":"release"}),
+        json!({"path":format!("{}/release",h.root),"content":"release","create":true}),
     )?;
     Ok(())
 }
@@ -356,7 +356,10 @@ fn named_changesets_inspection_and_guarded_recovery_survive_clients() -> Result<
     let (g, expiry) = h.prepare()?;
     let a = format!("{}/a.txt", h.root);
     let b = format!("{}/b.txt", h.root);
-    let original = h.ok("fs.write", json!({"path":a,"content":"before\n"}))?;
+    let original = h.ok(
+        "fs.write",
+        json!({"path":a,"content":"before\n","create":true}),
+    )?;
     let id = Host::key(expiry);
     let p = json!({"generation":g,"key":id,"expires_unix":expiry,"changes":[{"op":"write","path":a,"content":"after\n","if_hash":original["sha256"]},{"op":"write","path":b,"content":"new\n"}]});
     assert_eq!(h.ok("fs.changeset.apply", p.clone())?["status"], "applied");

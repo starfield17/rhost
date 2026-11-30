@@ -379,3 +379,56 @@ fn cwd_is_resolved_to_an_absolute_path_that_matches_the_session() -> Result<(), 
     closed?;
     Ok(())
 }
+
+#[test]
+fn screen_and_raw_cursor_survive_cli_processes() -> Result<(), String> {
+    let live = Live::new("session-screen")?;
+    let host = live.host();
+    let name = unique("rlive-screen");
+    let created = live.ok(&["session", "create", host, "--name", &name, "--json"])?;
+    let id = text(&created.value, "/data/session_id")?;
+    let result = (|| {
+        live.ok(&[
+            "session",
+            "exec",
+            host,
+            &name,
+            "--command",
+            "printf '\\nvisible-screen\\n'",
+            "--json",
+        ])?;
+        let screen = live.ok(&["session", "read", host, &name, "--mode", "screen", "--json"])?;
+        assert_eq!(screen.value["data"]["mode"], "screen");
+        assert_eq!(screen.value["data"]["session_id"], id);
+        assert!(text(&screen.value, "/data/content")?.contains("visible-screen"));
+        assert!(number(&screen.value, "/data/rows")? > 0);
+        assert!(number(&screen.value, "/data/cols")? > 0);
+        let short = live.ok(&[
+            "session",
+            "read",
+            host,
+            &name,
+            "--mode",
+            "screen",
+            "--max-bytes",
+            "4",
+            "--json",
+        ])?;
+        assert_eq!(short.value["data"]["truncated"], true);
+        assert!(text(&short.value, "/data/content")?.len() <= 4);
+        live.error(
+            "CONFIG_INVALID",
+            &[
+                "session", "read", host, &name, "--mode", "screen", "--since", "last", "--json",
+            ],
+        )?;
+        let raw = live.ok(&["session", "read", host, &name, "--since", "0", "--json"])?;
+        let resumed = live.ok(&["session", "read", host, id, "--since", "last", "--json"])?;
+        assert_eq!(resumed.value["data"]["from"], raw.value["data"]["next"]);
+        Ok(())
+    })();
+    let cleanup = live
+        .ok(&["session", "close", host, id, "--json"])
+        .map(|_| ());
+    result.and(cleanup)
+}

@@ -5,25 +5,41 @@ mod contract_cases;
 fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Error>> {
     let cases = contract_cases::cases()?;
     assert_eq!(cases.len(), 38);
-    for (name, raw) in [
+    for (name, raw, projection) in [
         (
-            "active v6 schema",
-            include_str!("../schemas/result-v6.schema.json"),
+            "active v7 schema",
+            include_str!("../schemas/result-v7.schema.json"),
+            None,
+        ),
+        (
+            "frozen v6 validator",
+            include_str!("../schemas/compat/result-v6-v6.0.0.schema.json"),
+            Some(6),
         ),
         (
             "published v4.1.0 v2 validator",
             include_str!("../schemas/compat/result-v2-v4.1.0.schema.json"),
+            Some(2),
         ),
     ] {
         let schema: serde_json::Value = serde_json::from_str(raw)?;
         let validator = jsonschema::validator_for(&schema)?;
         for original in &cases {
             let mut case = original.clone();
-            if name.starts_with("published") {
-                case["schema_version"] = 2.into();
+            if let Some(version) = projection {
+                case["schema_version"] = version.into();
                 if case["operation"] == "version" {
-                    case["data"]["schema_version"] = 2.into();
+                    case["data"]["schema_version"] = version.into();
                 }
+                // v7 raw session reads may carry `mode`, which older closed
+                // envelopes do not define.
+                if case["operation"] == "session.read"
+                    && let Some(data) = case["data"].as_object_mut()
+                {
+                    data.remove("mode");
+                }
+            }
+            if projection == Some(2) {
                 if let Some(data) = case["data"].as_object_mut() {
                     data.remove("mutation");
                 }
@@ -118,6 +134,11 @@ fn schema4_preserves_published_legacy_payload_acceptance() -> Result<(), Box<dyn
         if case["operation"] == "version" {
             case["data"]["schema_version"] = 3.into();
         }
+        if case["operation"] == "session.read"
+            && let Some(data) = case["data"].as_object_mut()
+        {
+            data.remove("mode");
+        }
         if let Some(error) = case["error"].as_object_mut() {
             error.remove("recovery");
         }
@@ -138,7 +159,7 @@ fn schema4_preserves_published_legacy_payload_acceptance() -> Result<(), Box<dyn
 fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dyn std::error::Error>>
 {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../schemas/result-v6.schema.json"))?;
+        serde_json::from_str(include_str!("../schemas/result-v7.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
 
     let mut covered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -149,7 +170,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     }
 
     let fixtures: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("fixtures/result-v6-valid.json"))?;
+        serde_json::from_str(include_str!("fixtures/result-v7-valid.json"))?;
     for fixture in &fixtures {
         let name = fixture["name"].as_str().unwrap_or("<unnamed>");
         let result = &fixture["result"];
@@ -176,6 +197,60 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
         missing.is_empty(),
         "no DTO case or fixture covers these schema operations: {missing:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn frozen_v6_schemas_are_immutable() {
+    use sha2::{Digest, Sha256};
+    for (bytes, expected) in [
+        (
+            include_bytes!("../schemas/request-v6.schema.json").as_slice(),
+            "4f4ea9fa14d509a242c39b57309b791c744592a68d06b27f3e322d500d5608f8",
+        ),
+        (
+            include_bytes!("../schemas/result-v6.schema.json").as_slice(),
+            "30f13174f74f8747ee3e512807466d04421f87ad27bd037cd1e8f2eddaa149a3",
+        ),
+        (
+            include_bytes!("../schemas/compat/request-v6-v6.0.0.schema.json").as_slice(),
+            "4f4ea9fa14d509a242c39b57309b791c744592a68d06b27f3e322d500d5608f8",
+        ),
+        (
+            include_bytes!("../schemas/compat/result-v6-v6.0.0.schema.json").as_slice(),
+            "30f13174f74f8747ee3e512807466d04421f87ad27bd037cd1e8f2eddaa149a3",
+        ),
+        (
+            include_bytes!("fixtures/result-v6-valid.json").as_slice(),
+            "d8f91f56236e1d39449cfe01afb91c8d70c0bac13f1c21af2e9e0bb6b2837778",
+        ),
+    ] {
+        let actual: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn frozen_v6_validators_accept_v6_fixtures() -> Result<(), Box<dyn std::error::Error>> {
+    let result: serde_json::Value = serde_json::from_str(include_str!(
+        "../schemas/compat/result-v6-v6.0.0.schema.json"
+    ))?;
+    let validator = jsonschema::validator_for(&result)?;
+    let fixtures: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/result-v6-valid.json"))?;
+    for row in &fixtures {
+        assert!(
+            validator.is_valid(&row["result"]),
+            "frozen v6 validator rejected {row}"
+        );
+    }
+    let request: serde_json::Value = serde_json::from_str(include_str!(
+        "../schemas/compat/request-v6-v6.0.0.schema.json"
+    ))?;
+    jsonschema::validator_for(&request)?;
     Ok(())
 }
 

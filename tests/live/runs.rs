@@ -195,3 +195,52 @@ fn cgroup_kills_a_detached_setsid_descendant_after_leader_exit() -> Result<(), S
     }
     Ok(())
 }
+
+#[test]
+fn caller_start_and_stream_wait_across_processes() -> Result<(), String> {
+    let live = Live::new("caller-wait")?;
+    let host = live.host();
+    let start = live.ok(&[
+        "run",
+        "start",
+        host,
+        "--tag",
+        "stream-test",
+        "--ttl",
+        "1m",
+        "--command",
+        "printf chunk; printf diagnostic >&2; exit 23",
+        "--json",
+    ])?;
+    let id = text(&start.value, "/data/run/run_id")?;
+    let stream = live.run(&[
+        "run",
+        "wait",
+        host,
+        id,
+        "--stream",
+        "--max-bytes",
+        "2",
+        "--timeout",
+        "30s",
+    ])?;
+    assert_eq!(stream.status.code(), Some(23), "{stream:?}");
+    assert_eq!(stream.stdout, b"chunk");
+    assert_eq!(stream.stderr, b"diagnostic");
+    let next = live.ok(&[
+        "run",
+        "watch",
+        host,
+        id,
+        "--wait",
+        "0s",
+        "--stdout-since",
+        "last",
+        "--stderr-since",
+        "last",
+        "--json",
+    ])?;
+    assert_eq!(next.value["data"]["stdout"]["from"], 5);
+    assert_eq!(next.value["data"]["stderr"]["from"], 10);
+    Ok(())
+}

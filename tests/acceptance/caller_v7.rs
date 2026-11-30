@@ -1,0 +1,202 @@
+use crate::support::{Harness, envelope};
+use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn local_observation_enables_cas_and_corruption_refuses_before_ssh() -> Result<(), String> {
+    let h = Harness::open("caller-cas")?;
+    crate::hosts::local_host(&h)?;
+    h.write("edited", "before\n", None)?;
+    h.write(
+        "patch",
+        r#"{"edits":[{"old":"before","new":"after"}]}"#,
+        None,
+    )?;
+    let path = h.path("edited").to_string_lossy().into_owned();
+    let patch = h.path("patch").to_string_lossy().into_owned();
+    let patch_args = ["fs", "patch", "gpu", &path, "--patch", &patch, "--json"];
+    let (_, refused) = envelope(&h, &patch_args)?;
+    assert_eq!(refused["error"]["code"], "PRECONDITION_REQUIRED");
+    assert_eq!(refused["error"]["recovery"]["submission"], "not_submitted");
+    assert!(h.tool_calls("ssh").is_empty());
+    let (_, read) = envelope(&h, &["fs", "read", "gpu", &path, "--json"])?;
+    assert_eq!(read["data"]["content"], "before\n");
+    let (_, edited) = envelope(&h, &patch_args)?;
+    assert_eq!(edited["data"]["mutation"], "applied", "{edited}");
+    assert_eq!(std::fs::read(&path).map_err(|e| e.to_string())?, b"after\n");
+    let caller = h.path("state/v7/caller");
+    assert_eq!(
+        std::fs::metadata(&caller)
+            .map_err(|e| e.to_string())?
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    for entry in std::fs::read_dir(caller).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        std::fs::write(entry.path(), b"invalid json").map_err(|e| e.to_string())?;
+    }
+    let before = h.tool_calls("ssh").len();
+    let (_, refused) = envelope(&h, &patch_args)?;
+    assert_eq!(refused["error"]["code"], "PRECONDITION_REQUIRED");
+    assert_eq!(h.tool_calls("ssh").len(), before);
+    Ok(())
+}
+
+#[test]
+fn run_tag_retries_across_processes_and_wait_passes_exit_code() -> Result<(), String> {
+    let h = Harness::open("caller-run")?;
+    crate::hosts::local_host(&h)?;
+    let state = h.path("remote-state");
+    let h = h.env("RHOST_REMOTE_STATE", &state.to_string_lossy());
+    let start = |command| {
+        envelope(
+            &h,
+            &[
+                "run",
+                "start",
+                "gpu",
+                "--tag",
+                "trial",
+                "--ttl",
+                "1m",
+                "--command",
+                command,
+                "--json",
+            ],
+        )
+    };
+    let (_, launched) = start("printf once; printf err >&2; exit 19")?;
+    assert_eq!(launched["ok"], true, "{launched}");
+    let id = launched["data"]["run"]["run_id"].as_str().ok_or("run id")?;
+    let (_, replay) = start("printf once; printf err >&2; exit 19")?;
+    assert_eq!(replay["data"]["run"]["run_id"], id);
+    let before = h.tool_calls("ssh").len();
+    let (_, refused) = start("printf other")?;
+    assert_eq!(refused["error"]["code"], "RUN_CONFLICT");
+    assert_eq!(h.tool_calls("ssh").len(), before);
+    let (outcome, waited) = envelope(
+        &h,
+        &[
+            "run",
+            "wait",
+            "gpu",
+            id,
+            "--timeout",
+            "10s",
+            "--max-bytes",
+            "10",
+            "--json",
+        ],
+    )?;
+    assert_eq!(outcome.status, 19, "{waited}");
+    assert_eq!(waited["data"]["run"]["completion"]["exit_code"], 19);
+    assert_eq!(waited["data"]["stdout"]["content_base64"], "b25jZQ==");
+    let (_, watched) = envelope(
+        &h,
+        &[
+            "run",
+            "watch",
+            "gpu",
+            id,
+            "--wait",
+            "0s",
+            "--stdout-since",
+            "last",
+            "--stderr-since",
+            "last",
+            "--json",
+        ],
+    )?;
+    assert_eq!(watched["data"]["stdout"]["from"], 4);
+    assert_eq!(watched["data"]["stderr"]["from"], 3);
+    Ok(())
+}
+
+#[test]
+fn wait_timeout_preserves_snapshot_and_run_can_finish() -> Result<(), String> {
+    let h = Harness::open("wait-timeout")?;
+    crate::hosts::local_host(&h)?;
+    let state = h.path("remote-state");
+    let h = h.env("RHOST_REMOTE_STATE", &state.to_string_lossy());
+    let (_, launched) = envelope(
+        &h,
+        &[
+            "run",
+            "start",
+            "gpu",
+            "--command",
+            "sleep 2; exit 14",
+            "--json",
+        ],
+    )?;
+    let id = launched["data"]["run"]["run_id"].as_str().ok_or("run id")?;
+    let (outcome, expired) = envelope(
+        &h,
+        &["run", "wait", "gpu", id, "--timeout", "400ms", "--json"],
+    )?;
+    assert_eq!(outcome.status, 124, "{expired}");
+    assert_eq!(expired["error"]["code"], "REMOTE_COMMAND_TIMEOUT");
+    assert_eq!(expired["data"]["run"]["run_id"], id);
+    let (outcome, done) = envelope(
+        &h,
+        &["run", "wait", "gpu", id, "--timeout", "10s", "--json"],
+    )?;
+    assert_eq!(outcome.status, 14, "{done}");
+    Ok(())
+}
+
+#[test]
+fn image_read_enforces_default_and_maximum_raw_byte_budgets() -> Result<(), String> {
+    let h = Harness::open("image-limit")?;
+    crate::hosts::local_host(&h)?;
+    let path = h.path("magic");
+    let mut bytes = vec![0; 8 * 1024 * 1024];
+    bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    let path = path.to_str().ok_or("image path")?;
+    let (_, too_large) = envelope(
+        &h,
+        &["fs", "read", "gpu", path, "--format", "auto", "--json"],
+    )?;
+    assert_eq!(too_large["error"]["code"], "FILE_TOO_LARGE");
+    let (_, image) = envelope(
+        &h,
+        &[
+            "fs",
+            "read",
+            "gpu",
+            path,
+            "--format",
+            "image",
+            "--max-bytes",
+            "8388608",
+            "--json",
+        ],
+    )?;
+    assert_eq!(image["data"]["bytes"], bytes.len(), "{:?}", image["error"]);
+    assert_eq!(image["data"]["media_type"], "image/png");
+    assert_eq!(
+        image["data"]["sha256"],
+        crate::remote_fs_support::sha256_hex(&bytes)
+    );
+    assert!(
+        image["data"]["data_base64"]
+            .as_str()
+            .is_some_and(|data| data.len() == bytes.len().div_ceil(3) * 4)
+    );
+    Ok(())
+}
+
+#[test]
+fn omitted_generation_on_an_unprepared_run_list_has_typed_readiness() -> Result<(), String> {
+    let h = Harness::open("caller-no-namespace")?;
+    crate::hosts::local_host(&h)?;
+    let state = h.path("missing-namespace");
+    let h = h.env("RHOST_REMOTE_STATE", &state.to_string_lossy());
+    let (_, refused) = envelope(&h, &["run", "list", "gpu", "--json"])?;
+    assert_eq!(refused["error"]["code"], "HELPER_UNREADY");
+    assert_eq!(refused["error"]["recovery"]["submission"], "not_submitted");
+    assert!(!h.path("missing-namespace").exists());
+    Ok(())
+}

@@ -3,7 +3,7 @@
 //! These tests drive the built binary the way an agent does: argv in, envelope
 //! out. They are the candidate's own acceptance evidence, independent of the
 //! frozen Go unit tests, and every document the binary prints on stdout is
-//! validated against `schemas/result-v6.schema.json` before any field of it is
+//! validated against `schemas/result-v7.schema.json` before any field of it is
 //! inspected.
 //!
 //! The stubs stop at the OpenSSH boundary. They deliberately neither emit nor
@@ -21,6 +21,7 @@
 #![cfg(unix)]
 
 mod audit;
+mod caller_v7;
 mod changeset;
 mod context;
 mod core_request;
@@ -54,7 +55,7 @@ fn version_reports_the_binary_and_the_schema_independently() -> Result<(), Strin
     assert_eq!(outcome.status, 0);
     assert_eq!(outcome.stderr, "", "no diagnostics may join the document");
     assert_eq!(operation(&value), "version");
-    assert_eq!(value["schema_version"], 6);
+    assert_eq!(value["schema_version"], 7);
     assert_eq!(
         value
             .pointer("/data/version")
@@ -65,7 +66,7 @@ fn version_reports_the_binary_and_the_schema_independently() -> Result<(), Strin
     );
     assert_eq!(
         value.pointer("/data/schema_version"),
-        Some(&serde_json::Value::from(6)),
+        Some(&serde_json::Value::from(7)),
         "the data must agree with the envelope"
     );
     harness.assert_no_remote_tool("version")

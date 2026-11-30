@@ -71,7 +71,7 @@ impl Fixture {
         assert!(output.stderr.is_empty(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|e| panic!("response: {e}: {output:?}"));
-        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v6.schema.json"))
+        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v7.schema.json"))
             .unwrap_or_else(|e| panic!("schema: {e}"));
         let validator =
             jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("validator: {e}"));
@@ -84,7 +84,7 @@ impl Fixture {
 #[test]
 fn cancelling_an_observer_preserves_the_remote_run() {
     let f = Fixture::new();
-    let envelope = |operation: &str, params: Value| json!({"schema_version":6,"operation":operation,"host":"gpu","params":params});
+    let envelope = |operation: &str, params: Value| json!({"schema_version":7,"operation":operation,"host":"gpu","params":params});
     let prepared = f.request(&envelope("helper.prepare", json!({})));
     let generation = prepared["data"]["generation"].clone();
     let expiry = prepared["data"]["remote_time_unix"]
@@ -142,7 +142,7 @@ impl Drop for Fixture {
 #[test]
 fn public_requests_recover_completed_runs_and_refuse_a_changed_retry() {
     let f = Fixture::new();
-    let envelope = |operation: &str, params: Value| json!({"schema_version":6,"operation":operation,"host":"gpu","params":params});
+    let envelope = |operation: &str, params: Value| json!({"schema_version":7,"operation":operation,"host":"gpu","params":params});
     let prepared = f.request(&envelope("helper.prepare", json!({})));
     assert_eq!(prepared["ok"], true, "{prepared}");
     let generation = prepared["data"]["generation"].clone();
@@ -172,7 +172,7 @@ fn public_requests_recover_completed_runs_and_refuse_a_changed_retry() {
 }
 
 fn message(operation: &str, params: Value) -> Value {
-    json!({"schema_version":6,"operation":operation,"host":"gpu","params":params})
+    json!({"schema_version":7,"operation":operation,"host":"gpu","params":params})
 }
 fn namespace(f: &Fixture) -> (Value, u64) {
     let v = f.request(&message("helper.prepare", json!({})));
@@ -336,6 +336,18 @@ fn monitor_death_never_authorizes_a_duplicate_or_saved_pid_signal() {
     );
     let lost = f.request(&message("run.poll", json!({"generation":g,"run_id":key})));
     assert_eq!(lost["data"]["run"]["status"], "lost");
+    let waited = f
+        .spawn(&message(
+            "run.wait",
+            json!({"generation":g,"run_id":key,"timeout_ms":5000}),
+        ))
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("wait for lost Run: {e}"));
+    assert_eq!(waited.status.code(), Some(255));
+    let waited: Value =
+        serde_json::from_slice(&waited.stdout).unwrap_or_else(|e| panic!("lost Run envelope: {e}"));
+    assert_eq!(waited["ok"], true);
+    assert_eq!(waited["data"]["run"]["status"], "lost");
     let retry = f.request(&message("run.start", params));
     assert_eq!(retry["data"]["run"]["status"], "lost");
     assert_eq!(

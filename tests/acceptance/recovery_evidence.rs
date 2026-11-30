@@ -2,7 +2,7 @@
 use crate::support::{Harness, envelope_with_stdin};
 use serde_json::{Value, json};
 fn ask(h: &Harness, op: &str, params: Value) -> Result<Value, String> {
-    let q = json!({"schema_version":6,"operation":op,"host":"gpu","params":params});
+    let q = json!({"schema_version":7,"operation":op,"host":"gpu","params":params});
     envelope_with_stdin(h, &["request", "--from", "-"], q.to_string().as_bytes()).map(|(_, v)| v)
 }
 #[test]
@@ -17,7 +17,7 @@ fn preparation_and_submitted_disconnects_have_different_recovery() -> Result<(),
     let failed = ask(
         &h,
         "fs.write",
-        json!({"path":h.path("never"),"content":"x"}),
+        json!({"path":h.path("never"),"content":"x","create":true}),
     )?;
     assert_eq!(
         failed["error"]["recovery"],

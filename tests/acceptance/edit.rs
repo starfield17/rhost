@@ -15,6 +15,8 @@ fn write_cmd<'a>(target: &'a str, from: &'a str, hash: Option<&'a str>) -> Vec<&
     let mut args = vec!["fs", "write", "gpu", target, "--from", from];
     if let Some(h) = hash {
         args.extend(["--if-hash", h]);
+    } else {
+        args.push("--create");
     }
     args.push("--json");
     args
@@ -61,6 +63,7 @@ fn an_unusable_remote_python_does_not_prevent_a_native_edit() -> Result<(), Stri
             &target.to_string_lossy(),
             "--from",
             &source.to_string_lossy(),
+            "--create",
             "--json",
         ],
     )?;
@@ -158,7 +161,7 @@ fn a_patch_is_applied_once_and_refused_when_its_hash_no_longer_describes_the_fil
     assert_eq!(outcome.status, 255);
     want_code(&value, "FILE_CONFLICT")?;
 
-    // A patch document without a hash is a local configuration answer.
+    // A hashless patch can use the previously observed post-edit file hash.
     let empty = harness.path("empty.json");
     std::fs::write(
         &empty,
@@ -167,8 +170,11 @@ fn a_patch_is_applied_once_and_refused_when_its_hash_no_longer_describes_the_fil
     .map_err(|e| fail("fixture", e))?;
     let empty_arg = empty.to_string_lossy();
     let (outcome, value) = envelope(&harness, &patch_cmd(&target, &empty_arg))?;
-    assert_eq!(outcome.status, 255);
-    want_code(&value, "CONFIG_INVALID")?;
+    assert_eq!(outcome.status, 0, "{value}");
+    assert_eq!(
+        std::fs::read_to_string(&target).map_err(|e| fail("read back", e))?,
+        "xgamma\n"
+    );
     Ok(())
 }
 
@@ -348,6 +354,7 @@ fn the_editing_surface_refuses_symlinked_targets_without_reading_or_writing_thro
             link.as_str(),
             "--from",
             replacement.as_str(),
+            "--create",
             "--json",
         ][..],
         &[
@@ -392,7 +399,7 @@ fn writing_and_patching_via_stdin_uses_defaults() -> Result<(), String> {
 
     let (out, val) = envelope_with_stdin(
         &harness,
-        &["fs", "write", "gpu", &path, "--json"],
+        &["fs", "write", "gpu", &path, "--create", "--json"],
         b"a\nb\n",
     )?;
     assert_eq!(out.status, 0, "{val}");

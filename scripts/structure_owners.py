@@ -5,6 +5,7 @@ import re
 # Everything else in src is shared execution, DTOs or infrastructure. Facades
 # may export adapters, but importing such an export does not hide its owner.
 ADAPTER_TREES = {"cli", "dispatch", "mcp"}
+SHARED_OWNERS = {"caller"}
 ADAPTERS = {
     "main", "exec", "exec::command", "exec::run", "audit::command",
     "connection::command", "connection::run", "doctor::command", "doctor::run",
@@ -23,6 +24,8 @@ def module(path):
 
 
 def adapter(name):
+    if name.split("::")[0] in SHARED_OWNERS:
+        return False
     return name.split("::")[0] in ADAPTER_TREES or any(
         name == owner or name.startswith(owner + "::") for owner in ADAPTERS
         if owner != "exec"

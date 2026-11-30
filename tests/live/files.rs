@@ -61,6 +61,7 @@ fn write_and_patch_are_cas_guarded_and_preserve_mode() -> Result<(), String> {
         &target,
         "--from",
         &initial.to_string_lossy(),
+        "--create",
     ])?;
     live.exec(&format!("chmod 640 -- {}", shell_quote(&target)))?;
     let read = live.ok(&["--json", "fs", "read", &host, &target])?;
@@ -250,6 +251,7 @@ fn live_editing_refuses_symlinked_targets_and_parents_without_following_them() -
                 path,
                 "--from",
                 &source.to_string_lossy(),
+                "--create",
             ],
         )?;
     }
@@ -283,6 +285,7 @@ fn live_editing_refuses_symlinked_targets_and_parents_without_following_them() -
             "--from",
             &source.to_string_lossy(),
             "--parents",
+            "--create",
         ],
     )?;
 
@@ -301,4 +304,116 @@ fn live_editing_refuses_symlinked_targets_and_parents_without_following_them() -
 "
     );
     live.cleanup_remote(&remote)
+}
+
+#[test]
+fn caller_cas_images_and_default_directory_exclusions() -> Result<(), String> {
+    let live = Live::new("files-v7")?;
+    let host = live.host();
+    let remote = live.remote_dir()?;
+    let result = (|| {
+        let root = shell_quote(&remote);
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAk0AAAAASUVORK5CYII=";
+        let setup = live.exec(&format!(
+            "mkdir -p {root}/pkg/node_modules && printf '%s' {png} | base64 -d > {root}/pixel.png; \
+             printf before > {root}/file.txt; printf before > {root}/pkg/node_modules/hidden.txt"
+        ))?;
+        assert_eq!(number(&setup.value, "/data/execution/exit_code")?, 0);
+        let path = format!("{remote}/file.txt");
+        let patch = live.path("patch");
+        write(&patch, br#"{"edits":[{"old":"before","new":"after"}]}"#)?;
+        let patch = patch.to_str().ok_or("patch path")?;
+        let args = ["fs", "patch", host, &path, "--patch", patch, "--json"];
+        let refused = live.error("PRECONDITION_REQUIRED", &args)?;
+        assert_eq!(
+            refused.value["error"]["recovery"]["submission"],
+            "not_submitted"
+        );
+        live.ok(&["fs", "read", host, &path, "--json"])?;
+        let edited = live.ok(&args)?;
+        assert_eq!(edited.value["data"]["mutation"], "applied");
+        let image = live.ok(&[
+            "fs",
+            "read",
+            host,
+            &format!("{remote}/pixel.png"),
+            "--format",
+            "auto",
+            "--json",
+        ])?;
+        assert_eq!(image.value["data"]["media_type"], "image/png");
+        assert_eq!(image.value["data"]["data_base64"], png);
+        let refused = live.error(
+            "UNSUPPORTED_MEDIA",
+            &["fs", "read", host, &path, "--format", "image", "--json"],
+        )?;
+        assert_eq!(refused.value["error"]["recovery"]["stage"], "execution");
+        let query = live.path("find.json");
+        write(
+            &query,
+            serde_json::json!({"root":remote,"glob":"*.txt"})
+                .to_string()
+                .as_bytes(),
+        )?;
+        let query = query.to_str().ok_or("find parameters")?;
+        let filtered = live.ok(&["fs", "find", host, "--from", query, "--json"])?;
+        let all = live.ok(&[
+            "fs",
+            "find",
+            host,
+            "--from",
+            query,
+            "--no-default-excludes",
+            "--json",
+        ])?;
+        assert_eq!(
+            filtered.value["data"]["items"]
+                .as_array()
+                .ok_or("find items")?
+                .len(),
+            1
+        );
+        assert_eq!(
+            all.value["data"]["items"]
+                .as_array()
+                .ok_or("find items")?
+                .len(),
+            2
+        );
+        let search = live.path("search.json");
+        write(
+            &search,
+            serde_json::json!({"root":remote,"glob":"*.txt","pattern":"before"})
+                .to_string()
+                .as_bytes(),
+        )?;
+        let search = search.to_str().ok_or("search parameters")?;
+        let filtered = live.ok(&["fs", "search", host, "--from", search, "--json"])?;
+        let all = live.ok(&[
+            "fs",
+            "search",
+            host,
+            "--from",
+            search,
+            "--no-default-excludes",
+            "--json",
+        ])?;
+        assert_eq!(
+            filtered.value["data"]["items"]
+                .as_array()
+                .ok_or("search items")?
+                .len(),
+            0
+        );
+        assert_eq!(
+            all.value["data"]["items"]
+                .as_array()
+                .ok_or("search items")?
+                .len(),
+            1
+        );
+        Ok(())
+    })();
+    let cleanup = live.cleanup_remote(&remote);
+    result.and(cleanup)
 }
