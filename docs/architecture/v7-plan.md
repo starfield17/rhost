@@ -326,3 +326,17 @@ hooks, darwin release helper binaries.
      auto-CAS `fs.patch` + `PRECONDITION_REQUIRED` refusal, `session.read --mode screen`, `fs.read`
      on a real PNG image, `fs.find` default excludes, `rhost brief`, `policy.toml` denial, and
      `rhost mcp` v7 core tools over stdio.
+
+---
+
+## 8. Post-v7.0.0 TODO (Planned for v7.1+)
+
+### Milestone 5 — Device Mode Sync & Matrix Execution (Deferred)
+- [ ] **`rhost push <local_dir> <host> [--name <project>]`**: Sync a local directory to a remote
+  content-addressed or named working directory obeying local `.gitignore` rules (never touching
+  remote Git state); return a deterministic `tree_hash` and resolved remote path.
+- [ ] **`rhost run --at <tree> --hosts h1,h2 --command '...'`**: Fan out a recoverable Run across
+  multiple SSH targets pinned to the same pushed snapshot `tree_hash` and aggregate structured
+  per-host outcomes.
+- [ ] **`rhost pull`**: Pull output artifacts back from a pushed tree / Run working directory.
+
