@@ -32,6 +32,7 @@ fn smoke_core_workflows_cross_process_boundaries() -> Result<(), String> {
         &path,
         "--from",
         &local.to_string_lossy(),
+        "--create",
         "--parents",
     ])?;
     let read = live.ok(&["--json", "fs", "read", &host, &path])?;
