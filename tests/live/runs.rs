@@ -74,16 +74,18 @@ fn rh02_follow_resumes_binary_data_after_mcp_disconnect() -> Result<(), String> 
     let ns = Namespace::new(&live)?;
     let id = format!("{}-{}", ns.expiry, "a".repeat(64));
     let mut mcp = Mcp::open(ns.command(&["mcp"]))?;
-    let started = mcp.call("run.start", Some(live.host()), json!({
+    let started = mcp.call("rhost_run", Some(live.host()), json!({
+        "action":"start",
         "generation": ns.generation, "key": id, "expires_unix": ns.expiry, "cwd": "/tmp",
         "program":{"argv":["/bin/sh","-c","printf '\\377abc'; printf 'error' >&2; sleep 1; printf def; exit 7"]},
         "environment":{"inherit":false,"values":{}},"deadline_ms":15000
     }))?;
     assert_eq!(started["ok"], true, "{started}");
     let page = mcp.call(
-        "run.watch",
+        "rhost_run",
         Some(live.host()),
         json!({
+            "action":"watch",
             "generation":ns.generation, "run_id":id, "stdout_since":0, "stderr_since":0,
             "max_bytes":4, "wait_ms":5000
         }),

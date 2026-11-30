@@ -37,6 +37,7 @@ mod mcp;
 mod mcp_admission;
 mod mcp_core_cancel;
 mod native_state;
+mod policy_v7;
 mod remote_fs;
 mod remote_fs_native;
 mod remote_fs_support;

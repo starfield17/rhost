@@ -8,6 +8,8 @@
 
 #[path = "live/audit.rs"]
 mod audit;
+#[path = "live/batch_b.rs"]
+mod batch_b;
 #[path = "live/exec.rs"]
 mod exec;
 #[path = "live/files.rs"]

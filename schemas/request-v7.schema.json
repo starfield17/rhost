@@ -49,7 +49,12 @@
         "run.watch",
         "run.wait",
         "run.read",
-        "run.search"
+        "run.search",
+        "exec",
+        "host.brief",
+        "fs.put",
+        "fs.get",
+        "fs.sync"
       ]
     },
     "host": {
@@ -1027,6 +1032,147 @@
           "host"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "exec"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/exec"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "host.brief"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/host_brief"
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "fs.put"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/fs_transfer"
+              },
+              {
+                "properties": {
+                  "delete": {
+                    "const": false
+                  },
+                  "dry_run": {
+                    "const": false
+                  }
+                }
+              }
+            ]
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "fs.get"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/fs_transfer"
+              },
+              {
+                "properties": {
+                  "delete": {
+                    "const": false
+                  },
+                  "dry_run": {
+                    "const": false
+                  },
+                  "mkdir_parents": {
+                    "const": false
+                  }
+                }
+              }
+            ]
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "fs.sync"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/fs_transfer"
+              },
+              {
+                "properties": {
+                  "mkdir_parents": {
+                    "const": false
+                  }
+                }
+              }
+            ]
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
     }
   ],
   "$defs": {
@@ -1725,8 +1871,78 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 8388608
+        },
+        "format": {
+          "enum": [
+            "text",
+            "auto",
+            "image"
+          ],
+          "default": "text"
+        },
+        "offset_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "if_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "format"
+            ],
+            "properties": {
+              "format": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "start": false,
+              "lines": false,
+              "offset_bytes": false,
+              "if_hash": false
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "offset_bytes"
+            ]
+          },
+          "then": {
+            "properties": {
+              "start": false,
+              "lines": false,
+              "max_bytes": {
+                "minimum": 4
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "if_hash"
+            ]
+          },
+          "then": {
+            "required": [
+              "offset_bytes"
+            ]
+          }
+        }
+      ]
     },
     "state_kind": {
       "enum": [
@@ -2059,6 +2275,90 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        }
+      }
+    },
+    "exec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        }
+      }
+    },
+    "host_brief": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "refresh": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_instructions_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32768,
+          "default": 8192
+        }
+      }
+    },
+    "fs_transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "dst"
+      ],
+      "properties": {
+        "src": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "dst": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delete": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "checksum": {
+          "type": "boolean"
+        },
+        "mkdir_parents": {
+          "type": "boolean"
         }
       }
     }

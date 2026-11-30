@@ -1206,5 +1206,43 @@
       },
       "error": null
     }
+  },
+  {
+    "name": "host.brief",
+    "result": {
+      "schema_version": 7,
+      "operation": "host.brief",
+      "ok": true,
+      "host": "gpu",
+      "data": {
+        "static": {
+          "os": "Linux",
+          "kernel": "6.12.0",
+          "arch": "x86_64",
+          "cpus": 4,
+          "mem_total_bytes": 4294967296,
+          "boot_id": "00000000-0000-0000-0000-000000000001",
+          "capabilities": {
+            "tmux": false
+          },
+          "helper_ready": false,
+          "generation": null,
+          "cached": true
+        },
+        "active": {
+          "runs": [],
+          "sessions": [],
+          "changesets": [],
+          "tmux_available": false
+        },
+        "instructions": {
+          "present": false,
+          "path": "~/.config/rhost/AGENTS.md",
+          "content": "",
+          "truncated": false
+        }
+      },
+      "error": null
+    }
   }
 ]

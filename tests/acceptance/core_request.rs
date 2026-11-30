@@ -3,6 +3,36 @@ use crate::mcp::Mcp;
 use crate::support::{Harness, envelope, envelope_with_stdin, want_code};
 use serde_json::{Value, json};
 
+/// Project one v7 operation and its target onto the flat tool/action input the
+/// MCP surface accepts.
+fn tool_call(op: &str, host: Option<&str>, params: Value) -> Result<(&'static str, Value), String> {
+    let (tool, action) = match op {
+        "version" => ("rhost_admin", Some("version")),
+        "hosts" => ("rhost_brief", Some("hosts")),
+        "doctor" => ("rhost_brief", Some("doctor")),
+        "connection.status" => ("rhost_brief", Some("connection_status")),
+        "session.create" => ("rhost_term", Some("create")),
+        "session.list" => ("rhost_term", Some("list")),
+        "session.exec" => ("rhost_term", Some("exec")),
+        "session.send" => ("rhost_term", Some("send")),
+        "session.read" => ("rhost_term", Some("read")),
+        "session.recover" => ("rhost_term", Some("recover")),
+        "session.close" => ("rhost_term", Some("close")),
+        _ => return Err(format!("no tool projection for {op}")),
+    };
+    let mut arguments = params
+        .as_object()
+        .cloned()
+        .ok_or("tool parameters must be an object")?;
+    if let Some(host) = host {
+        arguments.insert("host".into(), host.into());
+    }
+    if let Some(action) = action {
+        arguments.insert("action".into(), action.into());
+    }
+    Ok((tool, Value::Object(arguments)))
+}
+
 fn request(h: &Harness, op: &str, host: Option<&str>, params: Value) -> Result<Value, String> {
     let mut raw = json!({"schema_version":7,"operation":op,"params":params});
     if let Some(host) = host {
@@ -21,11 +51,12 @@ fn local_discovery_has_no_target_and_matches_cli_and_mcp() -> Result<(), String>
         "Host gpu edge\n  HostName example-host\n",
         None,
     )?;
-    let mut m = Mcp::open(&h)?;
+    let mut m = Mcp::open_full(&h)?;
     for op in ["version", "hosts"] {
         let (_, cli) = envelope(&h, &[op, "--json"])?;
         let document = request(&h, op, None, json!({}))?;
-        let tool = m.call(3, &format!("rhost_{op}"), json!({"params":{}}))?;
+        let (tool, arguments) = tool_call(op, None, json!({}))?;
+        let tool = m.call(3, tool, arguments)?;
         assert_eq!(document, cli);
         assert_eq!(tool, cli);
     }
@@ -64,12 +95,10 @@ fn core_invalid_parameters_and_target_policies_refuse_before_ssh() -> Result<(),
             params.clone(),
         )?;
         want_code(&result, "CONFIG_INVALID")?;
-        let mut m = Mcp::open(&h)?;
-        let mut args = json!({"params":params});
-        if !local {
-            args["host"] = "gpu".into();
-        }
-        let result = m.call(3, &format!("rhost_{}", op.replace('.', "_")), args)?;
+        let mut m = Mcp::open_full(&h)?;
+        let (tool, arguments) =
+            tool_call(op, if local { None } else { Some("gpu") }, params.clone())?;
+        let result = m.call(3, tool, arguments)?;
         want_code(&result, "CONFIG_INVALID")?;
         m.close()?;
         h.assert_no_remote_tool("invalid core parameters")?;
@@ -106,11 +135,8 @@ fn diagnostic_failure_keeps_the_same_report_and_control_evidence() -> Result<(),
     ] {
         let (_, cli) = envelope(&h, &argv)?;
         let result = request(&h, op, Some("gpu"), json!({}))?;
-        let tool = m.call(
-            3,
-            &format!("rhost_{}", op.replace('.', "_")),
-            json!({"host":"gpu","params":{}}),
-        )?;
+        let (name, arguments) = tool_call(op, Some("gpu"), json!({}))?;
+        let tool = m.call(3, name, arguments)?;
         assert_eq!(result, cli);
         assert_eq!(tool, cli);
         assert!(cli["data"].is_object());
@@ -162,11 +188,8 @@ fn session_refusals_reuse_existing_results_without_preparing_native_helper() -> 
     ] {
         let (_, cli) = envelope(&h, &args)?;
         let result = request(&h, op, Some("gpu"), params.clone())?;
-        let tool = m.call(
-            3,
-            &format!("rhost_{}", op.replace('.', "_")),
-            json!({"host":"gpu","params":params}),
-        )?;
+        let (name, arguments) = tool_call(op, Some("gpu"), params)?;
+        let tool = m.call(3, name, arguments)?;
         assert_eq!(result, cli);
         assert_eq!(tool, cli);
         want_code(&tool, "SESSION_NOT_FOUND")?;
@@ -186,20 +209,28 @@ fn positional_json_shapes_never_submit_core_operations() -> Result<(), String> {
         let (_, result) = envelope_with_stdin(&h, &["request", "--from", "-"], raw.as_bytes())?;
         want_code(&result, "CONFIG_INVALID")?;
     }
-    let mut m = Mcp::open(&h)?;
-    for (op, params) in [
-        ("version", json!([])),
-        ("hosts", json!(null)),
-        ("doctor", json!([0, false])),
-        ("session.create", json!([])),
-        ("session.send", json!(["debug", "input"])),
-        ("session.close", json!(["debug"])),
+    let mut m = Mcp::open_full(&h)?;
+    for (tool, arguments) in [
+        ("rhost_admin", json!({"action":"version","extra":[]})),
+        ("rhost_brief", json!({"action":"hosts","extra":null})),
+        (
+            "rhost_brief",
+            json!({"action":"doctor","host":"gpu","refresh":[0,false]}),
+        ),
+        (
+            "rhost_term",
+            json!({"action":"create","host":"gpu","name":[]}),
+        ),
+        (
+            "rhost_term",
+            json!({"action":"send","host":"gpu","session":"debug","data":["input"]}),
+        ),
+        (
+            "rhost_term",
+            json!({"action":"close","host":"gpu","session":["debug"]}),
+        ),
     ] {
-        let mut args = json!({"params":params});
-        if !matches!(op, "version" | "hosts") {
-            args["host"] = "gpu".into();
-        }
-        let result = m.call(3, &format!("rhost_{}", op.replace('.', "_")), args)?;
+        let result = m.call(3, tool, arguments)?;
         want_code(&result, "CONFIG_INVALID")?;
     }
     m.close()?;

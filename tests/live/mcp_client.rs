@@ -4,6 +4,32 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+
+/// v7 tools take flat arguments. Legacy discovery operation names stay
+/// accepted so fixed callers do not need a second transport; everything else
+/// must name an action tool directly.
+fn adapt(name: &str, host: Option<&str>, arguments: Value) -> Result<(String, Value), String> {
+    let (tool, action) = match name {
+        "version" => ("rhost_admin", Some("version")),
+        "hosts" => ("rhost_brief", Some("hosts")),
+        "doctor" => ("rhost_brief", Some("doctor")),
+        "connection.status" => ("rhost_brief", Some("connection_status")),
+        tool if tool.starts_with("rhost_") => (tool, None),
+        other => return Err(format!("{other} is not a v7 tool or discovery operation")),
+    };
+    let mut fields = match arguments {
+        Value::Object(fields) => fields,
+        _ => return Err("tool arguments must be an object".into()),
+    };
+    if let Some(host) = host {
+        fields.insert("host".into(), host.into());
+    }
+    if let Some(action) = action {
+        fields.insert("action".into(), action.into());
+    }
+    Ok((tool.to_string(), Value::Object(fields)))
+}
+
 pub(super) struct Mcp {
     child: Child,
     input: Option<ChildStdin>,
@@ -45,13 +71,13 @@ impl Mcp {
         client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
         Ok(client)
     }
-    fn send(&mut self, value: Value) -> Result<(), String> {
+    pub(super) fn send(&mut self, value: Value) -> Result<(), String> {
         let input = self.input.as_mut().ok_or("MCP input closed")?;
         writeln!(input, "{value}")
             .and_then(|()| input.flush())
             .map_err(|e| e.to_string())
     }
-    fn answer(&self, id: u64) -> Result<Value, String> {
+    pub(super) fn answer(&self, id: u64) -> Result<Value, String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let value = self
@@ -63,28 +89,15 @@ impl Mcp {
             }
         }
     }
-    pub fn start(
-        &mut self,
-        operation: &str,
-        host: Option<&str>,
-        params: Value,
-    ) -> Result<u64, String> {
+    pub fn start(&mut self, name: &str, host: Option<&str>, fields: Value) -> Result<u64, String> {
+        let (name, arguments) = adapt(name, host, fields)?;
         self.sequence += 1;
         let id = self.sequence;
-        let mut arguments = json!({"params":params});
-        if let Some(host) = host {
-            arguments["host"] = host.into();
-        }
-        self.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":format!("rhost_{}",operation.replace('.',"_")),"arguments":arguments}}))?;
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}}))?;
         Ok(id)
     }
-    pub fn call(
-        &mut self,
-        operation: &str,
-        host: Option<&str>,
-        params: Value,
-    ) -> Result<Value, String> {
-        let id = self.start(operation, host, params)?;
+    pub fn call(&mut self, name: &str, host: Option<&str>, fields: Value) -> Result<Value, String> {
+        let id = self.start(name, host, fields)?;
         let response = self.answer(id)?;
         let value = response["result"]["structuredContent"].clone();
         let schema: Value =

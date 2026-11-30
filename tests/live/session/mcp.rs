@@ -9,86 +9,101 @@ fn mcp_session_state_busy_io_timeout_and_close_use_the_existing_contract() -> Re
     let name = unique("rlive-mcp");
     let mut m = Mcp::open(live.command(&["mcp"]))?;
     let created = m.call(
-        "session.create",
+        "rhost_term",
         Some(&host),
-        json!({"name":name,"cwd":"/tmp"}),
+        json!({"action":"create","name":name,"cwd":"/tmp"}),
     )?;
     assert_eq!(created["ok"], true, "{created}");
     let id = text(&created, "/data/session_id")?.to_string();
     let result: Result<(), String> = (|| {
-        let executed=m.call("session.exec",Some(&host),json!({"session":id,"command":"export RHOST_LIVE_VALUE=retained; printf '中文-finished'; false"}))?;
+        let executed=m.call("rhost_term",Some(&host),json!({"action":"exec","session":id,"command":"export RHOST_LIVE_VALUE=retained; printf '中文-finished'; false"}))?;
         assert_eq!(executed["data"]["execution"]["exit_code"], 1, "{executed}");
         assert!(text(&executed, "/data/output/content")?.contains("中文-finished"));
-        assert_eq!(m.call("session.list", Some(&host), json!({}))?["ok"], true);
+        assert_eq!(
+            m.call("rhost_term", Some(&host), json!({"action":"list"}))?["ok"],
+            true
+        );
         assert_eq!(
             m.call(
-                "session.send",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"data":"cat","enter":true})
+                json!({"action":"send","session":id,"data":"cat","enter":true})
             )?["ok"],
             true
         );
         poll(|| {
             let refused = m.call(
-                "session.exec",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"command":"true"}),
+                json!({"action":"exec","session":id,"command":"true"}),
             )?;
             Ok(refused["error"]["code"] == "SESSION_BUSY")
         })?;
         assert_eq!(
             m.call(
-                "session.send",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"data":"mcp-input-observed","enter":true})
+                json!({"action":"send","session":id,"data":"mcp-input-observed","enter":true})
             )?["ok"],
             true
         );
         poll(|| {
             Ok(m.call(
-                "session.read",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"since":0,"max_bytes":4096}),
+                json!({"action":"read","session":id,"since":0,"max_bytes":4096}),
             )?["data"]["content"]
                 .as_str()
                 .unwrap_or("")
                 .contains("mcp-input-observed"))
         })?;
         let page = m.call(
-            "session.read",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"since":0,"max_bytes":64}),
+            json!({"action":"read","session":id,"since":0,"max_bytes":64}),
         )?;
         let next = page["data"]["next"].as_u64().ok_or("cursor")?;
         assert!(next > 0);
         let resumed = m.call(
-            "session.read",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"since":next,"max_bytes":64}),
+            json!({"action":"read","session":id,"since":next,"max_bytes":64}),
         )?;
         assert_eq!(resumed["data"]["from"], next);
         assert_eq!(
-            m.call("session.recover", Some(&host), json!({"session":id}))?["data"]["session_preserved"],
+            m.call(
+                "rhost_term",
+                Some(&host),
+                json!({"action":"recover","session":id})
+            )?["data"]["session_preserved"],
             true
         );
         let timeout = m.call(
-            "session.exec",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"command":"sleep 30","timeout_ms":1000}),
+            json!({"action":"exec","session":id,"command":"sleep 30","timeout_ms":1000}),
         )?;
         assert_eq!(
             timeout["error"]["code"], "REMOTE_COMMAND_TIMEOUT",
             "{timeout}"
         );
-        let _ = m.call("session.recover", Some(&host), json!({"session":id}))?;
-        let value = m.call(
-            "session.exec",
+        let _ = m.call(
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"command":"printf '%s' \"$RHOST_LIVE_VALUE\""}),
+            json!({"action":"recover","session":id}),
+        )?;
+        let value = m.call(
+            "rhost_term",
+            Some(&host),
+            json!({"action":"exec","session":id,"command":"printf '%s' \"$RHOST_LIVE_VALUE\""}),
         )?;
         assert_eq!(value["data"]["output"]["content"], "retained");
         assert_eq!(
-            m.call("session.close", Some(&host), json!({"session":id}))?["ok"],
+            m.call(
+                "rhost_term",
+                Some(&host),
+                json!({"action":"close","session":id})
+            )?["ok"],
             true
         );
         Ok(())
@@ -114,22 +129,22 @@ fn cancellation_case(cancelled: bool) -> Result<(), String> {
     let dir = live.remote_dir()?;
     let release = format!("{dir}/release");
     let result: Result<(), String> = (|| {
-        let mut m = Mcp::open(live.command(&["mcp"]))?;
+        let mut m = Mcp::open(live.command(&["mcp", "--profile", "full"]))?;
         let script = format!(
             "trap 'printf unintended-interrupt; exit' INT; printf observer-ready; while [ ! -e {} ]; do sleep 0.1; done; printf observer-progress",
             shell_quote(&release)
         );
         let command = format!("sh -c {}", shell_quote(&script));
         let request = m.start(
-            "session.exec",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"command":command,"timeout_ms":60000}),
+            json!({"action":"exec","session":id,"command":command,"timeout_ms":60000}),
         )?;
         poll(|| {
             Ok(m.call(
-                "session.read",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"max_bytes":4096}),
+                json!({"action":"read","session":id,"max_bytes":4096}),
             )?["data"]["content"]
                 .as_str()
                 .unwrap_or("")
@@ -139,7 +154,10 @@ fn cancellation_case(cancelled: bool) -> Result<(), String> {
             m.cancel(request)?;
         }
         if cancelled {
-            assert_eq!(m.call("version", None, json!({}))?["ok"], true);
+            assert_eq!(
+                m.call("rhost_admin", None, json!({"action":"version"}))?["ok"],
+                true
+            );
         }
         m.close()?;
         let mut reconnected = Mcp::open(live.command(&["mcp"]))?;
@@ -147,18 +165,18 @@ fn cancellation_case(cancelled: bool) -> Result<(), String> {
         assert_eq!(released.value["data"]["execution"]["exit_code"], 0);
         poll(|| {
             Ok(reconnected.call(
-                "session.read",
+                "rhost_term",
                 Some(&host),
-                json!({"session":id,"max_bytes":4096}),
+                json!({"action":"read","session":id,"max_bytes":4096}),
             )?["data"]["content"]
                 .as_str()
                 .unwrap_or("")
                 .contains("observer-progress"))
         })?;
         let read = reconnected.call(
-            "session.read",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"max_bytes":4096}),
+            json!({"action":"read","session":id,"max_bytes":4096}),
         )?;
         let content = text(&read, "/data/content")?;
         assert_eq!(read["data"]["session_id"], id);
@@ -189,10 +207,14 @@ fn bounded_exec_tail_exposes_an_exact_recoverable_segment() -> Result<(), String
     let host = live.host().to_owned();
     let dir = live.remote_dir()?;
     let mut m = Mcp::open(live.command(&["mcp"]))?;
-    let created = m.call("session.create", Some(&host), json!({"cwd":dir}))?;
+    let created = m.call(
+        "rhost_term",
+        Some(&host),
+        json!({"action":"create","cwd":dir}),
+    )?;
     let id = text(&created, "/data/session_id")?.to_owned();
     let result = (|| -> Result<(), String> {
-        let answer=m.call("session.exec",Some(&host),json!({"session":id,"command":"printf BEGIN; head -c 8000 /dev/zero | tr '\\0' x; printf MIDDLE_FAILURE; head -c 8000 /dev/zero | tr '\\0' x; printf END","max_bytes":4096}))?;
+        let answer=m.call("rhost_term",Some(&host),json!({"action":"exec","session":id,"command":"printf BEGIN; head -c 8000 /dev/zero | tr '\\0' x; printf MIDDLE_FAILURE; head -c 8000 /dev/zero | tr '\\0' x; printf END","max_bytes":4096}))?;
         assert_eq!(answer["ok"], true, "{answer}");
         assert_eq!(answer["data"]["output"]["truncated"], true);
         assert!(text(&answer, "/data/output/content")?.contains("END"));
@@ -202,15 +224,17 @@ fn bounded_exec_tail_exposes_an_exact_recoverable_segment() -> Result<(), String
         assert!(until > from + 4096);
         assert_eq!(range["next_request"]["operation"], "session.read");
         let later = m.call(
-            "session.exec",
+            "rhost_term",
             Some(&host),
-            json!({"session":id,"command":"printf LATER_OUTPUT"}),
+            json!({"action":"exec","session":id,"command":"printf LATER_OUTPUT"}),
         )?;
         assert_eq!(later["ok"], true, "{later}");
         let mut params = range["next_request"]["params"].clone();
+        params["action"] = "read".into();
+        params["host"] = host.clone().into();
         let mut content = String::new();
         while from < until {
-            let page = m.call("session.read", Some(&host), params.clone())?;
+            let page = m.call("rhost_term", None, params.clone())?;
             assert_eq!(page["ok"], true, "{page}");
             assert_eq!(page["data"]["from"], from);
             let next = page["data"]["next"].as_u64().ok_or("next")?;

@@ -93,6 +93,8 @@ ALLOWED = {
     "stdio": set(),
     "config": set(),
     "caller": {"config", "random"},
+    "policy": {"config", "domain", "remote"},
+    "brief": {"base64", "caller", "cli", "domain", "files", "policy", "remote", "runs", "session", "shell", "transport", "wire"},
     "wire": {"domain"},
     "audit": {"cli", "clock", "config", "wire"},
     "host": {"config"},
@@ -108,22 +110,22 @@ ALLOWED = {
     # Capabilities. A capability may reach the shared foundation and the CLI
     # primitives, and must not depend on a sibling capability; the one declared
     # exception is doctor -> connection, which reports the shared master DTO.
-    "exec": {"audit", "cli", "domain", "remote", "shell", "signals", "stdio",
+    "exec": {"audit", "cli", "domain", "policy", "remote", "shell", "signals", "stdio",
              "transport", "wire"},
-    "request": {"cli", "domain", "files", "helper", "remote", "runs", "signals", "transport", "wire", "hosts", "doctor", "connection", "session"},
+    "request": {"brief", "policy", "shell", "cli", "domain", "files", "helper", "remote", "runs", "signals", "transport", "wire", "hosts", "doctor", "connection", "session"},
     "mcp": {"request", "transport", "signals"},
-    "runs": {"caller", "random", "domain", "cli", "helper", "remote", "transport", "base64", "shell", "signals"},
+    "runs": {"policy", "caller", "random", "domain", "cli", "helper", "remote", "transport", "base64", "shell", "signals"},
     "hosts": {"cli", "host", "wire"},
-    "connection": {"audit", "cli", "transport", "wire", "remote"},
-    "doctor": {"audit", "cli", "connection", "domain", "remote", "transport", "wire"},
-    "files": {"caller", "helper", "audit", "base64", "cli", "config", "domain", "remote", "shell", "transport",
+    "connection": {"policy", "audit", "cli", "transport", "wire", "remote"},
+    "doctor": {"policy", "audit", "cli", "connection", "domain", "remote", "transport", "wire"},
+    "files": {"policy", "caller", "helper", "audit", "base64", "cli", "config", "domain", "remote", "shell", "transport",
              "wire"},
-    "session": {"caller", "audit", "base64", "cli", "domain", "random", "remote", "shell",
+    "session": {"policy", "caller", "audit", "base64", "cli", "domain", "random", "remote", "shell",
                 "transport", "wire"},
-    "tunnel": {"audit", "cli", "config", "helper", "remote", "transport", "wire"},
+    "tunnel": {"policy", "audit", "cli", "config", "helper", "remote", "transport", "wire"},
 
     # The composition root may depend on every capability; it holds no behavior.
-    "dispatch": {"audit", "cli", "connection", "doctor", "exec", "files", "hosts",
+    "dispatch": {"brief", "audit", "cli", "connection", "doctor", "exec", "files", "hosts",
                  "session", "signals", "transport", "tunnel", "wire", "runs", "request", "mcp"},
     "main": {"dispatch", "signals", "transport"},
 }

@@ -14,6 +14,11 @@ impl Mcp {
     pub(super) fn open(harness: &Harness) -> Result<Self, String> {
         Self::open_with_args(harness, &["mcp"])
     }
+    /// `helper_prepare` and `version` live on `rhost_admin`, so callers that
+    /// need them must start the full profile.
+    pub(super) fn open_full(harness: &Harness) -> Result<Self, String> {
+        Self::open_with_args(harness, &["mcp", "--profile", "full"])
+    }
     pub(super) fn open_with_args(harness: &Harness, args: &[&str]) -> Result<Self, String> {
         let mut child = harness
             .command(args)?
@@ -113,31 +118,61 @@ fn mcp_lists_typed_tools_and_returns_the_same_file_envelope() -> Result<(), Stri
     let tools = listed["result"]["tools"]
         .as_array()
         .ok_or("tools missing")?;
-    assert!(tools.iter().any(|t| t["name"] == "rhost_run_start"));
-    assert!(tools.iter().any(|t| t["name"] == "rhost_fs_patch"));
+    // The default core profile is the eight task tools, with no legacy
+    // fragmented names and no output schemas in the listing.
+    let names: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "rhost_exec",
+            "rhost_run",
+            "rhost_read",
+            "rhost_edit",
+            "rhost_find",
+            "rhost_term",
+            "rhost_brief",
+            "rhost_transfer",
+        ]
+    );
+    assert!(tools.iter().all(|tool| tool.get("outputSchema").is_none()));
+    assert!(
+        serde_json::to_vec(tools).map_err(|e| e.to_string())?.len() <= 20 * 1024,
+        "default tools/list exceeds 20 KB"
+    );
     let path = harness
         .path("file 'quotes'; $dollar")
         .to_string_lossy()
         .into_owned();
     let written = m.call(
         3,
-        "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":path,"content":"mcp\n","create":true}}),
+        "rhost_edit",
+        json!({"action":"write","host":"gpu","path":path,"content":"mcp\n","create":true}),
     )?;
     assert_eq!(written["data"]["mutation"], "applied");
-    let read = m.call(
-        4,
-        "rhost_fs_read",
-        json!({"host":"gpu","params":{"path":path}}),
-    )?;
+    let read = m.call(4, "rhost_read", json!({"host":"gpu","path":path}))?;
     assert_eq!(read["data"]["content"], "mcp\n");
     let refused = m.call(
         5,
-        "rhost_fs_read",
-        json!({"host":"gpu","params":{"path":path,"max_bytes":0}}),
+        "rhost_read",
+        json!({"host":"gpu","path":path,"max_bytes":0}),
     )?;
     assert_eq!(refused["error"]["code"], "CONFIG_INVALID");
-    m.close()
+    m.close()?;
+    // The compact output schemas are opt-in; validate each as a real schema.
+    let mut opted_in = Mcp::open_with_args(&harness, &["mcp", "--with-output-schema"])?;
+    opted_in.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
+    let listed = opted_in.answer(2)?;
+    let tools = listed["result"]["tools"]
+        .as_array()
+        .ok_or("tools missing")?;
+    for tool in tools {
+        let schema = tool.get("outputSchema").ok_or("outputSchema missing")?;
+        jsonschema::validator_for(schema).map_err(|e| e.to_string())?;
+    }
+    opted_in.close()
 }
 
 #[test]
@@ -146,32 +181,37 @@ fn mcp_cancellation_is_scoped_and_does_not_cancel_the_run() -> Result<(), String
     crate::hosts::local_host(&harness)?;
     let state = harness.path("remote-state").to_string_lossy().into_owned();
     let harness = harness.env("RHOST_REMOTE_STATE", &state);
-    let mut m = Mcp::open(&harness)?;
-    let prepared = m.call(2, "rhost_helper_prepare", json!({"host":"gpu","params":{}}))?;
+    let mut m = Mcp::open_full(&harness)?;
+    let prepared = m.call(
+        2,
+        "rhost_admin",
+        json!({"action":"helper_prepare","host":"gpu"}),
+    )?;
     let generation = prepared["data"]["generation"].clone();
     let expiry = prepared["data"]["remote_time_unix"]
         .as_u64()
         .ok_or("remote clock missing")?
         + 3600;
     let key = format!("{expiry}-{}", "c".repeat(64));
-    let started=m.call(3,"rhost_run_start",json!({"host":"gpu","params":{"generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sleep","30"]},"environment":{"inherit":false,"values":{}},"wait_ms":0}}))?;
+    let started=m.call(3,"rhost_run",json!({"action":"start","host":"gpu","generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sleep","30"]},"environment":{"inherit":false,"values":{}},"wait_ms":0}))?;
     assert!(matches!(
         started["data"]["run"]["status"].as_str(),
         Some("accepted" | "starting" | "running")
     ));
-    let params = json!({"generation":generation,"run_id":key,"wait_ms":30000});
-    m.start(4, "rhost_run_poll", json!({"host":"gpu","params":params}))?;
+    let mut params = json!({"action":"watch","generation":generation,"run_id":key,"wait_ms":30000});
+    params["host"] = "gpu".into();
+    m.start(4, "rhost_run", params)?;
     let listed = m.call(
         5,
-        "rhost_run_list",
-        json!({"host":"gpu","params":{"generation":generation}}),
+        "rhost_run",
+        json!({"action":"list","host":"gpu","generation":generation}),
     )?;
     assert_eq!(listed["ok"], true, "{listed}");
     m.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4,"reason":"stop observation"}}))?;
     let polled = m.call(
         6,
-        "rhost_run_poll",
-        json!({"host":"gpu","params":{"generation":generation,"run_id":key,"wait_ms":0}}),
+        "rhost_run",
+        json!({"action":"watch","host":"gpu","generation":generation,"run_id":key,"wait_ms":0}),
     )?;
     assert!(
         matches!(
@@ -182,15 +222,19 @@ fn mcp_cancellation_is_scoped_and_does_not_cancel_the_run() -> Result<(), String
     );
     let signaled = m.call(
         7,
-        "rhost_run_signal",
-        json!({"host":"gpu","params":{"generation":generation,"run_id":key,"signal":"TERM"}}),
+        "rhost_run",
+        json!({"action":"signal","host":"gpu","generation":generation,"run_id":key,"signal":"TERM"}),
     )?;
     assert_eq!(signaled["data"]["delivered"], true, "{signaled}");
     m.close()
 }
 
 pub(super) fn occupied(m: &mut Mcp, harness: &Harness) -> Result<(Value, String), String> {
-    let prepared = m.call(2, "rhost_helper_prepare", json!({"host":"gpu","params":{}}))?;
+    let prepared = m.call(
+        2,
+        "rhost_admin",
+        json!({"action":"helper_prepare","host":"gpu"}),
+    )?;
     let generation = prepared["data"]["generation"].clone();
     let expiry = prepared["data"]["remote_time_unix"]
         .as_u64()
@@ -213,7 +257,7 @@ exec /bin/bash"#,
         ),
     );
     harness.stub("ssh", &observed)?;
-    let started=m.call(3,"rhost_run_start",json!({"host":"gpu","params":{"generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sleep","30"]},"environment":{"inherit":false,"values":{}}}}))?;
+    let started=m.call(3,"rhost_run",json!({"action":"start","host":"gpu","generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sleep","30"]},"environment":{"inherit":false,"values":{}}}))?;
     assert_eq!(started["ok"], true, "{started}");
     let submitted = || {
         let bytes = std::fs::read(&wire).unwrap_or_default();
@@ -229,7 +273,7 @@ exec /bin/bash"#,
             let Some(next) = remaining.get(20 + size as usize..) else {
                 break;
             };
-            if header[12..16] == 3u32.to_be_bytes() {
+            if header[12..16] == 11u32.to_be_bytes() {
                 polls.insert(&header[4..12]);
             }
             remaining = next;
@@ -239,8 +283,8 @@ exec /bin/bash"#,
     for id in 10..26 {
         m.start(
             id,
-            "rhost_run_poll",
-            json!({"host":"gpu","params":{"generation":generation,"run_id":key,"wait_ms":30000}}),
+            "rhost_run",
+            json!({"action":"watch","host":"gpu","generation":generation,"run_id":key,"wait_ms":30000}),
         )?;
     }
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -263,13 +307,13 @@ fn mcp_eof_stops_active_observers_and_never_submits_queued_work() -> Result<(), 
     crate::hosts::local_host(&harness)?;
     let state = harness.path("remote-state").to_string_lossy().into_owned();
     let harness = harness.env("RHOST_REMOTE_STATE", &state);
-    let mut m = Mcp::open(&harness)?;
+    let mut m = Mcp::open_full(&harness)?;
     let (generation, key) = occupied(&mut m, &harness)?;
     let target = harness.path("must-not-be-written");
     m.start(
         30,
-        "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":target,"content":"queued","create":true}}),
+        "rhost_edit",
+        json!({"action":"write","host":"gpu","path":target,"content":"queued","create":true}),
     )?;
     m.close()?;
     assert!(!target.exists(), "EOF must cancel queued submission");
@@ -310,13 +354,13 @@ fn a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns() -> Result
     crate::hosts::local_host(&harness)?;
     let state = harness.path("remote-state").to_string_lossy().into_owned();
     let harness = harness.env("RHOST_REMOTE_STATE", &state);
-    let mut m = Mcp::open(&harness)?;
+    let mut m = Mcp::open_full(&harness)?;
     let (generation, key) = occupied(&mut m, &harness)?;
     let target = harness.path("must-not-be-written");
     m.start(
         30,
-        "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":target,"content":"queued","create":true}}),
+        "rhost_edit",
+        json!({"action":"write","host":"gpu","path":target,"content":"queued","create":true}),
     )?;
     m.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":30}}))?;
     // The SDK deliberately suppresses responses after a cancellation notice.
@@ -330,8 +374,8 @@ fn a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns() -> Result
     }
     let result = m.call(
         31,
-        "rhost_run_signal",
-        json!({"host":"gpu","params":{"generation":generation,"run_id":key,"signal":"TERM"}}),
+        "rhost_run",
+        json!({"action":"signal","host":"gpu","generation":generation,"run_id":key,"signal":"TERM"}),
     )?;
     assert_eq!(result["data"]["delivered"], true, "{result}");
     m.close()?;

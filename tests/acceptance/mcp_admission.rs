@@ -9,12 +9,12 @@ fn control_can_signal_a_run_while_all_observation_slots_are_occupied() -> Result
     crate::hosts::local_host(&harness)?;
     let state = harness.path("remote-state").to_string_lossy().into_owned();
     let harness = harness.env("RHOST_REMOTE_STATE", &state);
-    let mut m = Mcp::open(&harness)?;
+    let mut m = Mcp::open_full(&harness)?;
     let (generation, key) = occupied(&mut m, &harness)?;
     let response = m.call(
         40,
-        "rhost_run_signal",
-        json!({"host":"gpu","params":{"generation":generation,"run_id":key,"signal":"TERM"}}),
+        "rhost_run",
+        json!({"action":"signal","host":"gpu","generation":generation,"run_id":key,"signal":"TERM"}),
     )?;
     assert_eq!(response["data"]["delivered"], true, "{response}");
     m.close()
@@ -34,29 +34,55 @@ fn invalid_input_has_structured_not_submitted_recovery() -> Result<(), String> {
 #[test]
 fn tool_groups_filter_listing_and_invocation_and_annotate_effects() -> Result<(), String> {
     let h = Harness::open("mcp-tool-groups")?;
-    let mut m = Mcp::open_with_args(&h, &["mcp", "--tools", "runs"])?;
-    m.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
-    let listed = m.answer(2)?;
+    // core lists only the eight task tools and refuses admin by name.
+    let mut core = Mcp::open(&h)?;
+    core.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
+    let listed = core.answer(2)?;
     let tools = listed["result"]["tools"].as_array().ok_or("tools")?;
-    assert!(tools.iter().any(|t| t["name"] == "rhost_run_signal"));
-    assert!(!tools.iter().any(|t| t["name"] == "rhost_fs_write"));
-    let version = tools
+    let names: Vec<&str> = tools
         .iter()
-        .find(|t| t["name"] == "rhost_version")
-        .ok_or("version")?;
-    assert_eq!(version["annotations"]["readOnlyHint"], true);
-    let signal = tools
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 8);
+    assert!(names.contains(&"rhost_run"));
+    assert!(names.contains(&"rhost_read"));
+    assert!(!names.contains(&"rhost_admin"));
+    assert!(!names.contains(&"rhost_fs_write"));
+    let read = tools
         .iter()
-        .find(|t| t["name"] == "rhost_run_signal")
-        .ok_or("signal")?;
-    assert_eq!(signal["annotations"]["destructiveHint"], true);
-    assert_eq!(signal["annotations"]["idempotentHint"], false);
-    m.start(
-        3,
-        "rhost_fs_write",
-        json!({"host":"gpu","params":{"path":"/must-not-be-written","content":"hidden"}}),
-    )?;
-    assert!(m.answer(3)?["error"].is_object());
-    m.close()?;
+        .find(|t| t["name"] == "rhost_read")
+        .ok_or("read")?;
+    assert_eq!(read["annotations"]["readOnlyHint"], true);
+    let run = tools
+        .iter()
+        .find(|t| t["name"] == "rhost_run")
+        .ok_or("run")?;
+    assert_eq!(run["annotations"]["destructiveHint"], true);
+    assert_eq!(run["annotations"]["idempotentHint"], false);
+    core.start(3, "rhost_admin", json!({"action":"version"}))?;
+    assert!(core.answer(3)?["error"].is_object());
+    core.close()?;
+    // admin exposes only the maintenance tool.
+    let mut admin = Mcp::open_with_args(&h, &["mcp", "--profile", "admin"])?;
+    admin.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
+    let listed = admin.answer(2)?;
+    let tools = listed["result"]["tools"].as_array().ok_or("tools")?;
+    let names: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["rhost_admin"]);
+    assert_eq!(tools[0]["annotations"]["destructiveHint"], true);
+    admin.start(3, "rhost_run", json!({"action":"list","host":"gpu"}))?;
+    assert!(admin.answer(3)?["error"].is_object());
+    admin.close()?;
+    // full exposes the eight task tools plus admin.
+    let mut full = Mcp::open_full(&h)?;
+    full.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
+    let listed = full.answer(2)?;
+    let tools = listed["result"]["tools"].as_array().ok_or("tools")?;
+    assert_eq!(tools.len(), 9);
+    assert!(tools.iter().any(|tool| tool["name"] == "rhost_admin"));
+    full.close()?;
     h.assert_no_remote_tool("filtered tool")
 }

@@ -70,7 +70,8 @@
         "run.watch",
         "run.wait",
         "run.read",
-        "run.search"
+        "run.search",
+        "host.brief"
       ]
     },
     "ok": {
@@ -2379,7 +2380,8 @@
             "run.watch",
             "run.wait",
             "run.read",
-            "run.search"
+            "run.search",
+            "host.brief"
           ]
         },
         "ok": {
@@ -3368,6 +3370,44 @@
                   "more",
                   "incomplete"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "host.brief"
+              },
+              "ok": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/native/$defs/host_brief"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "host.brief"
+              },
+              "ok": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "null"
               }
             }
           }
@@ -4785,6 +4825,145 @@
             "stdout",
             "stderr"
           ]
+        },
+        "host_brief": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "static",
+            "active",
+            "instructions"
+          ],
+          "properties": {
+            "static": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "os",
+                "kernel",
+                "arch",
+                "cpus",
+                "mem_total_bytes",
+                "boot_id",
+                "capabilities",
+                "helper_ready",
+                "generation",
+                "cached"
+              ],
+              "properties": {
+                "os": {
+                  "type": "string"
+                },
+                "kernel": {
+                  "type": "string"
+                },
+                "arch": {
+                  "type": "string"
+                },
+                "cpus": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "mem_total_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "boot_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  }
+                },
+                "helper_ready": {
+                  "type": "boolean"
+                },
+                "generation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                "cached": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "active": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "runs",
+                "sessions",
+                "changesets",
+                "tmux_available"
+              ],
+              "properties": {
+                "runs": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "sessions": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "changesets": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "tmux_available": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "instructions": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "present",
+                "path",
+                "content",
+                "truncated"
+              ],
+              "properties": {
+                "present": {
+                  "type": "boolean"
+                },
+                "path": {
+                  "const": "~/.config/rhost/AGENTS.md"
+                },
+                "content": {
+                  "type": "string",
+                  "maxLength": 32768
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4880,5 +5059,48 @@
         "more"
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "const": "POLICY_DENIED"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ok": {
+            "const": false
+          },
+          "error": {
+            "properties": {
+              "retryable": {
+                "const": false
+              },
+              "recovery": {
+                "properties": {
+                  "stage": {
+                    "const": "policy"
+                  },
+                  "submission": {
+                    "const": "not_submitted"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
