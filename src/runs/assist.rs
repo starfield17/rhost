@@ -330,17 +330,11 @@ pub(super) fn execute(
         && result
             .as_ref()
             .is_err_and(|e| e.code == "NAMESPACE_MISMATCH")
-        && matches!(
-            op,
-            "run.start"
-                | "run.poll"
-                | "run.watch"
-                | "run.wait"
-                | "run.read"
-                | "run.search"
-                | "run.list"
-        )
     {
+        if matches!(op, "run.signal" | "run.prune") {
+            let _ = refresh(target, op, false);
+            return result;
+        }
         let current = refresh(target, op, op == "run.start")?;
         // A stored tag may refer to submitted work in a prior namespace.
         if tagged.is_none() || fresh {
