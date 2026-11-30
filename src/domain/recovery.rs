@@ -6,6 +6,7 @@ pub enum Phase {
     Submission,
     Observation,
     Operation,
+    Execution,
     Unknown,
 }
 impl Phase {
@@ -16,6 +17,7 @@ impl Phase {
             Self::Submission => "submission",
             Self::Observation => "observation",
             Self::Operation => "operation",
+            Self::Execution => "execution",
             Self::Unknown => "unknown",
         }
     }

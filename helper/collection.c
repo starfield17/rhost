@@ -15,10 +15,10 @@ void i_path_digest(const i_collection *c,uint64_t position,uint64_t offset,const
     unsigned char n[16];rh_put32(n,(uint32_t)(position>>32));rh_put32(n+4,(uint32_t)position);rh_put32(n+8,(uint32_t)(offset>>32));rh_put32(n+12,(uint32_t)offset);rh_hash_update(&h,n,16);hash_text(&h,path);rh_hash_finish(&h,digest);
 }
 int i_fingerprint(const j_value *q,const char *root,char hash[65],f_error *e){
-    const j_value *excludes=j_get(q,"exclude_dirs");const char *names[64];size_t count=0;
+    const j_value *excludes=j_get(q,"exclude_dirs");const char *names[74];size_t count=0;
     if(excludes && excludes->type!=J_ARRAY)return f_fail(e,"CONFIG_INVALID","exclusions must be an array"),0;
     for(const j_value *p=excludes?excludes->first:NULL;p;p=p->next){
-        const char *s=j_string(p);if(count==64 || !s || !*s || *s=='/' || strlen(s)>4096)return f_fail(e,"CONFIG_INVALID","invalid root-relative exclusion"),0;
+        const char *s=j_string(p);if(count==sizeof names/sizeof *names || !s || !*s || *s=='/' || strlen(s)>4096)return f_fail(e,"CONFIG_INVALID","invalid root-relative exclusion"),0;
         for(const char *a=s;*a;){const char *end=strchr(a,'/');size_t n=end?(size_t)(end-a):strlen(a);if(!n || (n==1 && *a=='.') || (n==2 && !memcmp(a,"..",2)) || (end && !end[1]))return f_fail(e,"CONFIG_INVALID","exclusions require canonical relative directories"),0;a=end?end+1:a+n;}
         names[count++]=s;
     }

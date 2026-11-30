@@ -1,8 +1,8 @@
 //! Stdin/file loading and one-document CLI delivery.
-use super::{execute, failure};
+use super::{execute_call, failure, input};
 use crate::remote::Error;
 use crate::transport::Client;
-use std::io::Read;
+use std::io::{Read, Write};
 pub fn run(
     sink: &mut crate::cli::Sink,
     client: &Client,
@@ -35,10 +35,47 @@ pub fn run(
         Err(e) => Err(e),
     };
     let value = match input {
-        Ok(raw) => execute(client, &raw, &|| interrupt.requested()),
+        Ok(raw) => match input::raw(&raw) {
+            Ok(call) => {
+                let mut deliver = |which, bytes: &[u8]| {
+                    if which == 1 && !invocation.json {
+                        sink.bytes(bytes);
+                        Ok(())
+                    } else {
+                        let mut stderr = std::io::stderr().lock();
+                        stderr
+                            .write_all(bytes)
+                            .and_then(|()| stderr.flush())
+                            .map_err(|e| Error::new("OUTPUT_WRITE_FAILED", e.to_string()))
+                    }
+                };
+                let stream: Option<&mut crate::runs::Stream<'_>> = if invocation.stream {
+                    Some(&mut deliver)
+                } else {
+                    None
+                };
+                execute_call(client, call, &|| interrupt.requested(), None, stream)
+            }
+            Err(error) => failure("request", None, error),
+        },
         Err(e) => failure("request", None, Error::new("USAGE_ERROR", e)),
     };
-    let status = if value["ok"] == true { 0 } else { 255 };
+    let status = if value["operation"] == "run.wait" {
+        wait_status(&value, interrupt)
+    } else if value["ok"] == true {
+        0
+    } else {
+        255
+    };
+    if invocation.stream && !invocation.json {
+        if value["ok"] != true {
+            crate::cli::warn(&format!(
+                "rhost: {}: {}",
+                value["error"]["code"], value["error"]["message"]
+            ));
+        }
+        return status;
+    }
     let rendered = if invocation.json {
         serde_json::to_string(&value)
     } else {
@@ -52,4 +89,28 @@ pub fn run(
         }
     }
     status
+}
+
+fn wait_status(value: &serde_json::Value, interrupt: &crate::signals::Interrupt) -> u8 {
+    if value["ok"] == true {
+        let completion = &value["data"]["run"]["completion"];
+        if let Some(code) = completion["exit_code"].as_u64() {
+            return code as u8;
+        }
+        if let Some(signal @ 1..=64) = completion["signal"].as_u64() {
+            return 128 + signal as u8;
+        }
+        return 255;
+    }
+    match value["error"]["code"].as_str() {
+        Some("REMOTE_COMMAND_TIMEOUT") => 124,
+        Some("REMOTE_COMMAND_CANCELLED") => {
+            if interrupt.signal() == Some(crate::domain::CancelSignal::Term) {
+                143
+            } else {
+                130
+            }
+        }
+        _ => 255,
+    }
 }

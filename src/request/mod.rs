@@ -19,12 +19,12 @@ impl Runtime {
         call: Call,
         cancelled: &dyn Fn() -> bool,
     ) -> Value {
-        execute_call(client, call, cancelled, Some(&self.pool))
+        execute_call(client, call, cancelled, Some(&self.pool), None)
     }
 }
 pub fn execute(client: &Client, raw: &str, cancelled: &dyn Fn() -> bool) -> Value {
     match input::raw(raw) {
-        Ok(call) => execute_call(client, call, cancelled, None),
+        Ok(call) => execute_call(client, call, cancelled, None, None),
         Err(error) => failure("request", None, error),
     }
 }
@@ -33,6 +33,7 @@ fn execute_call(
     q: Call,
     cancelled: &dyn Fn() -> bool,
     pool: Option<&crate::helper::mux::Pool>,
+    stream: Option<&mut crate::runs::Stream<'_>>,
 ) -> Value {
     if core::recognizes(&q.operation) {
         return match core::execute(
@@ -51,7 +52,23 @@ fn execute_call(
         Ok(value) => value,
         Err(e) => return invalid(e.to_string()),
     };
-    let result = if matches!(
+    let mut latest = None;
+    let result = if q.operation == "run.wait" {
+        let target = crate::runs::Target {
+            client,
+            host,
+            cancelled,
+            boot_guard: guard.as_ref(),
+            pool,
+        };
+        crate::runs::wait(
+            &target,
+            q.params.get(),
+            pool.map(|_| 300000),
+            stream,
+            &mut latest,
+        )
+    } else if matches!(
         q.operation.as_str(),
         "fs.read" | "fs.write" | "fs.patch" | "fs.search" | "fs.find" | "fs.read_many"
     ) || matches!(
@@ -66,7 +83,7 @@ fn execute_call(
             .with_cancellation(cancelled)
             .with_boot_guard(guard.as_ref())
             .with_pool(pool);
-        let outcome = crate::files::execute_with(&helper, &q.operation, q.params.get());
+        let outcome = crate::files::execute_with(&helper, host, &q.operation, q.params.get(), None);
         return outcome.envelope(&q.operation, host);
     } else if matches!(
         q.operation.as_str(),
@@ -102,9 +119,15 @@ fn execute_call(
     };
     match result {
         Ok(data) => {
-            json!({"schema_version":6,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
+            json!({"schema_version":7,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
         }
-        Err(e) => failure(&q.operation, Some(host), e),
+        Err(e) => {
+            let mut envelope = failure(&q.operation, Some(host), e);
+            if let Some(data) = latest {
+                envelope["data"] = data;
+            }
+            envelope
+        }
     }
 }
 pub fn failure(operation: &str, host: Option<&str>, error: Error) -> Value {
@@ -114,7 +137,7 @@ pub fn failure(operation: &str, host: Option<&str>, error: Error) -> Value {
     } else if matches!(operation, "fs.write" | "fs.patch") {
         detail["mutation"] = "not_applied".into();
     }
-    let mut envelope = json!({"schema_version":6,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
+    let mut envelope = json!({"schema_version":7,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
     if host.is_none()
         && core::recognizes(operation)
         && let Some(object) = envelope.as_object_mut()

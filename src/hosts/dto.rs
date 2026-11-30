@@ -21,7 +21,7 @@ pub struct HostDto {
 
 pub fn hosts(discovery: &host::Discovery) -> Envelope<HostsDto> {
     Envelope {
-        schema_version: 6,
+        schema_version: 7,
         operation: "hosts",
         ok: true,
         host: None,

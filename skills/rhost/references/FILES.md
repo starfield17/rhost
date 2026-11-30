@@ -14,15 +14,24 @@ assuming a search or collection is complete.
 
 ```bash
 rhost fs read <host> '<remote-file>' --lines 200 --start 1 --json
-rhost fs write <host> '<remote-file>' [--from ./file] [--if-hash <sha256>] [--parents] [--mode <octal>] --json
+rhost fs write <host> '<remote-file>' [--from ./file] [--if-hash <sha256>] [--create] [--parents] [--mode <octal>] --json
 rhost fs patch <host> '<remote-file>' [--patch ./patch.json] [--if-hash <sha256>] --json
 ```
 
 Quote a leading `~` so the local shell does not expand it.
 
-`fs read` returns bounded UTF-8 text and the complete file's SHA-256. Creating a
-new file needs no hash. Replacing an existing file and every patch require the
-fresh hash returned by the last read.
+`fs read` returns bounded UTF-8 text and the complete file's SHA-256. Use
+`--create` to create a new file without a hash. Existing-file writes and patches
+use the last observed hash for the same path when you omit `--if-hash`.
+An unobserved path returns `PRECONDITION_REQUIRED` before SSH.
+
+`fs read --format auto` recognizes PNG, JPEG, GIF and WebP. Use
+`--format image` to require an image. Images return the complete source bytes
+in base64, bounded by 2 MiB by default and 8 MiB with `--max-bytes`.
+
+`fs find` and `fs search` skip common dependency, cache and build directories
+at any depth by default. Use `--no-default-excludes` to include them.
+
 
 `fs read` defaults to `--start 1 --lines 200`. `--max-bytes` defaults to 8 KiB
 and is capped at 8 MiB; an out-of-range CLI value is refused as `USAGE_ERROR`.
@@ -65,10 +74,10 @@ scratch files:
 
 ```bash
 # Stdin one-liner to write or create a remote file:
-printf 'line 1\nline 2\n' | rhost fs write gpu '~/work/example.txt' --parents --json
+printf 'line 1\nline 2\n' | rhost fs write gpu '~/work/example.txt' --create --parents --json
 
 # Multi-line write without local files:
-rhost fs write gpu '~/work/example.txt' --parents --json << 'EOF'
+rhost fs write gpu '~/work/example.txt' --create --parents --json << 'EOF'
 line 1
 line 2
 EOF
@@ -103,7 +112,7 @@ A patch cannot insert into an empty file; use a hash-guarded `fs write` for that
 
 ## Structured editing
 
-MCP `rhost_fs_patch` takes `host` and `params` containing `path`, `if_hash` and
+MCP `rhost_fs_patch` takes `host` and `params` containing `path`, optional `if_hash` and
 `edits`. The CLI patch document above uses `sha256`; these input shapes are
 different. Use the advertised tool schema rather than pasting a CLI document
 into `params`.

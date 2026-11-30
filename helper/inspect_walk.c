@@ -14,8 +14,13 @@ void i_skip(i_tree *t,const char *path,const char *code,unsigned reason){
     if(!j_text(v,"path",path,size) || !j_text(v,"code",code,strlen(code))){j_free(v);return;}
     if(j_add(t->skipped,NULL,v))t->diagnostics+=size;
 }
-static int excluded(const i_tree *t,const char *relative){
-    for(const j_value *p=t->excludes?t->excludes->first:NULL;p;p=p->next){const char *name=j_string(p);size_t n=strlen(name);if(!strncmp(relative,name,n) && (!relative[n] || relative[n]=='/'))return 1;}return 0;
+static int excluded(const i_tree *t,const char *base,const char *relative){
+    for(const j_value *p=t->excludes?t->excludes->first:NULL;p;p=p->next){const char *name=j_string(p);if(!name)continue;size_t n=strlen(name);
+        /* A bare name excludes that directory name at any depth; a name with a
+         * slash remains a root-relative path prefix. */
+        if(!strchr(name,'/') && !strcmp(base,name))return 1;
+        if(!strncmp(relative,name,n) && (!relative[n] || relative[n]=='/'))return 1;
+    }return 0;
 }
 int i_walk(i_tree *t,int fd,const char *root,unsigned depth){
     int copy=dup(fd);DIR *dir=copy<0?NULL:fdopendir(copy);if(!dir){if(copy>=0)close(copy);i_skip(t,root,"INVALID_TARGET",4);return 1;}
@@ -28,7 +33,7 @@ int i_walk(i_tree *t,int fd,const char *root,unsigned depth){
         const char *relative=path+strlen(t->root);if(*relative=='/')relative++;
         struct stat st;int observed=fstatat(fd,p->d_name,&st,AT_SYMLINK_NOFOLLOW)==0;
         /* Exclusions are directory policy, before descent and traversal charging. */
-        if(observed && S_ISDIR(st.st_mode) && excluded(t,relative)){free(path);continue;}
+        if(observed && S_ISDIR(st.st_mode) && excluded(t,p->d_name,relative)){free(path);continue;}
         if(t->visited==I_COUNT){t->reasons[0]=1;free(path);break;}t->visited++;
         if(strlen(path)>4096 || !observed){i_skip(t,path,"INVALID_TARGET",4);free(path);continue;}
         if(S_ISDIR(st.st_mode)){

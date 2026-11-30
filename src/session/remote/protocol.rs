@@ -134,6 +134,17 @@ pub struct ReadResult {
     pub data: Vec<u8>,
 }
 
+/// One rendered-pane snapshot: its dimensions and whether the byte bound held
+/// back content.
+#[derive(Debug, Clone)]
+pub struct ScreenResult {
+    pub id: String,
+    pub rows: u32,
+    pub cols: u32,
+    pub truncated: bool,
+    pub data: Vec<u8>,
+}
+
 /// The first value of one `KEY=value` line, or `None` when the helper printed no
 /// line for that key.
 pub fn field<'a>(stdout: &'a str, key: &str) -> Option<&'a str> {
@@ -357,6 +368,87 @@ pub fn parse_read(stdout: &str) -> Result<ReadResult, HelperFailure> {
         size,
         data,
     })
+}
+
+/// Parses the single `RHOST_ID` line of a resolution answer. A missing or
+/// duplicated identity is the helper being wrong, not an absent session.
+pub fn parse_resolve(stdout: &str) -> Result<String, HelperFailure> {
+    if let Some(failure) = failure_of(stdout) {
+        return Err(failure);
+    }
+    let mut id: Option<&str> = None;
+    for line in stdout.lines() {
+        if let Some(value) = line.strip_prefix("RHOST_ID=") {
+            if id.is_some() || value.is_empty() {
+                return Err(HelperFailure::Protocol);
+            }
+            id = Some(value);
+        } else if line.is_empty() {
+            continue;
+        } else {
+            return Err(HelperFailure::Protocol);
+        }
+    }
+    id.map(str::to_string).ok_or(HelperFailure::Protocol)
+}
+
+/// Parses `session read --mode screen` output. Dimensions and the truncation
+/// flag are required and single-valued; the payload is the remaining base64.
+pub fn parse_screen(stdout: &str) -> Result<ScreenResult, HelperFailure> {
+    if let Some(failure) = failure_of(stdout) {
+        return Err(failure);
+    }
+    let mut id: Option<&str> = None;
+    let (mut rows, mut cols): (Option<u32>, Option<u32>) = (None, None);
+    let mut truncated: Option<bool> = None;
+    let mut encoded = String::new();
+    for line in stdout.lines() {
+        if let Some(value) = line.strip_prefix("RHOST_ID=") {
+            if id.is_some() || value.is_empty() {
+                return Err(HelperFailure::Protocol);
+            }
+            id = Some(value);
+        } else if let Some(value) = line.strip_prefix("RHOST_ROWS=") {
+            rows = Some(parse_dimension(value, rows.is_some())?);
+        } else if let Some(value) = line.strip_prefix("RHOST_COLS=") {
+            cols = Some(parse_dimension(value, cols.is_some())?);
+        } else if let Some(value) = line.strip_prefix("RHOST_TRUNCATED=") {
+            if truncated.is_some() {
+                return Err(HelperFailure::Protocol);
+            }
+            truncated = Some(match value {
+                "0" => false,
+                "1" => true,
+                _ => return Err(HelperFailure::Protocol),
+            });
+        } else if line.starts_with("RHOST_") {
+            return Err(HelperFailure::Protocol);
+        } else {
+            encoded.push_str(line.trim());
+        }
+    }
+    let (Some(id), Some(rows), Some(cols), Some(truncated)) = (id, rows, cols, truncated) else {
+        return Err(HelperFailure::Protocol);
+    };
+    let data = base64::decode(&encoded).ok_or(HelperFailure::Protocol)?;
+    Ok(ScreenResult {
+        id: id.to_string(),
+        rows,
+        cols,
+        truncated,
+        data,
+    })
+}
+
+fn parse_dimension(text: &str, seen: bool) -> Result<u32, HelperFailure> {
+    if seen || text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(HelperFailure::Protocol);
+    }
+    let value: u32 = text.parse().map_err(|_| HelperFailure::Protocol)?;
+    if value.to_string() != text {
+        return Err(HelperFailure::Protocol);
+    }
+    Ok(value)
 }
 
 fn parse_cursor(text: &str, seen: bool) -> Result<Option<u64>, HelperFailure> {

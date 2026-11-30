@@ -32,7 +32,7 @@ pub use create::create;
 #[cfg(test)]
 pub use exec::exec;
 pub use exec::exec_bounded;
-pub use io::{ReadOffset, SendKind, read, send};
+pub use io::{ReadOffset, SendKind, read, read_screen, resolve, send};
 pub use lifecycle::{close, list, recover};
 
 #[cfg(test)]
@@ -190,6 +190,35 @@ mod tests {
         assert!(tail_script.contains(
             "if [ \"$size\" -gt \"$tail\" ]; then since=$((size - tail)); else since=0; fi"
         ));
+    }
+
+    #[test]
+    fn screen_reports_dimensions_and_bounds_the_rendered_pane() {
+        let script = read_screen("work", 0);
+        assert!(script.contains("command -v tmux >/dev/null 2>&1"));
+        assert!(script.contains("tmux has-session -t \"$TMUX\""));
+        assert!(script.contains("'#{pane_height} #{pane_width}'"));
+        assert!(script.contains("tmux capture-pane -t \"$TMUX:0.0\" -p -J"));
+        assert!(script.contains(&format!(
+            "lim={}",
+            crate::session::DEFAULT_SCREEN_READ_BYTES
+        )));
+        assert!(script.contains("RHOST_ROWS=$rows"));
+        assert!(script.contains("RHOST_COLS=$cols"));
+        assert!(script.contains("RHOST_TRUNCATED=$truncated"));
+        assert!(script.contains("head -c \"$lim\" | base64 -w0"));
+        assert!(read_screen("work", 128).contains("lim=128"));
+        // A missing session is a refusal, not an empty successful screen.
+        assert!(script.contains("echo RHOST_ERR=nosession; exit 0;"));
+    }
+
+    #[test]
+    fn resolve_reports_the_canonical_identity_without_touching_tmux() {
+        let script = resolve("work");
+        assert!(script.contains("RHOST_RESOLVE 'work' || { echo RHOST_ERR=nosession; exit 0; }"));
+        assert!(script.contains("echo \"RHOST_ID=$RHOST_ID\""));
+        assert!(!script.contains("command -v tmux"));
+        assert!(!script.contains("flock"));
     }
 
     #[test]

@@ -12,6 +12,10 @@ pub static FLAGS: &[FlagSpec] = &[
     FlagSpec::value("from", false, "JSON request file, or - for stdin"),
     FlagSpec::value("generation", true, "remote namespace generation"),
     FlagSpec::value("key", true, "caller-owned expiring idempotency key"),
+    FlagSpec::value("tag", true, "caller idempotency tag"),
+    FlagSpec::value("ttl", true, "caller key lifetime; default 1h"),
+    FlagSpec::value("timeout", true, "local Run observation timeout"),
+    FlagSpec::long("stream", "write raw Run bytes to stdout and stderr"),
     FlagSpec::value("cwd", true, "remote working directory; default ~"),
     FlagSpec::value("command", true, "exact shell program"),
     FlagSpec::value("argv-json", true, "JSON array of literal command arguments"),
@@ -48,6 +52,7 @@ pub enum Input {
 pub struct Invocation {
     pub input: Result<Input, String>,
     pub json: bool,
+    pub stream: bool,
     pub help: bool,
     pub help_text: String,
 }
@@ -60,6 +65,8 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "if-boot-id",
             "generation",
             "key",
+            "tag",
+            "ttl",
             "cwd",
             "command",
             "argv-json",
@@ -76,6 +83,16 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "if-boot-id",
             "generation",
             "wait",
+            "stdout-since",
+            "stderr-since",
+            "max-bytes",
+        ],
+        ("run", Some("wait")) => &[
+            "json",
+            "generation",
+            "if-boot-id",
+            "timeout",
+            "stream",
             "stdout-since",
             "stderr-since",
             "max-bytes",
@@ -122,7 +139,7 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
     let mut text = match group {
         "request" => "rhost request --from <file|->\n".to_owned(),
         "helper" => "rhost helper <prepare|status> <host>\n".to_owned(),
-        _ => "rhost run <start|poll|watch|read|search|list|signal|prune> <host> [run_id] [flags]\n"
+        _ => "rhost run <start|poll|watch|wait|read|search|list|signal|prune> <host> [run_id] [flags]\n"
             .to_owned(),
     };
     let allowed = allowed(group, leaf);
@@ -149,6 +166,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
     let parsed = crate::cli::parse(argv, FLAGS);
     let help = parsed.as_ref().is_ok_and(|p| p.bool_flag("help"));
     let help_text = self::help(group, parsed.as_ref().ok().and_then(|p| p.operand(0)));
+    let stream = parsed.as_ref().is_ok_and(|p| p.bool_flag("stream"));
     let input = (|| {
         let p = parsed?;
         if help {
@@ -184,16 +202,14 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                 _ => return Err("unknown helper operation".into()),
             }
         } else {
-            params["generation"] = json!(p.value("generation").ok_or("--generation is required")?);
+            if let Some(generation) = p.value("generation") {
+                params["generation"] = json!(generation);
+            }
             match leaf {
                 "start" => {
                     if p.operands.len() != 2 {
                         return Err("run start accepts one host".into());
                     }
-                    let key = p
-                        .value("key")
-                        .ok_or("--key is required before submission")?;
-                    let expiry = super::request::key(key).map_err(|e| e.message)?;
                     let program = match (p.value("command"), p.value("argv-json")) {
                         (Some(script), None) => {
                             json!({"interpreter":p.value("shell").unwrap_or("/bin/sh"),"script":script,"login":p.bool_flag("login")})
@@ -215,12 +231,18 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                             return Err("duplicate environment name".into());
                         }
                     }
-                    params["key"] = json!(key);
-                    params["expires_unix"] = json!(expiry);
+                    if let Some(key) = p.value("key") {
+                        params["key"] = json!(key);
+                    }
+                    if let Some(tag) = p.value("tag") {
+                        params["idempotency_tag"] = json!(tag);
+                    }
+                    if p.value("ttl").is_some() {
+                        params["ttl_s"] = json!(milliseconds(p.value("ttl"))?.div_ceil(1000));
+                    }
                     params["cwd"] = json!(p.value("cwd").unwrap_or("~"));
                     params["program"] = program;
-                    params["environment"] =
-                        json!({"inherit":p.bool_flag("inherit-env"),"values":env});
+                    params["environment"] = json!({"inherit":true,"values":env});
                     params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
                     if let Some(mode) = p.value("containment") {
                         params["containment"] = json!(mode);
@@ -229,12 +251,18 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                         params["deadline_ms"] = json!(milliseconds(p.value("deadline"))?);
                     }
                 }
-                "watch" | "read" | "search" => {
+                "watch" | "wait" | "read" | "search" => {
                     if p.operands.len() != 3 {
                         return Err("run observation requires host and run_id".into());
                     }
                     params["run_id"] = json!(p.operand(2));
-                    if leaf == "watch" {
+                    if matches!(leaf, "watch" | "wait") {
+                        if let Some(timeout) = p.value("timeout") {
+                            params["timeout_ms"] = json!(milliseconds(Some(timeout))?);
+                        }
+                        if leaf == "wait" && p.bool_flag("stream") {
+                            params["max_bytes"] = json!(4096);
+                        }
                         if p.value("wait").is_some() {
                             params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
                         }
@@ -244,8 +272,11 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                             ("max-bytes", "max_bytes"),
                         ] {
                             if let Some(value) = p.value(flag) {
-                                params[key] =
-                                    json!(value.parse::<u64>().map_err(|_| "invalid integer")?);
+                                params[key] = if value == "last" && flag != "max-bytes" {
+                                    json!(value)
+                                } else {
+                                    json!(value.parse::<u64>().map_err(|_| "invalid integer")?)
+                                };
                             }
                         }
                     } else {
@@ -316,25 +347,17 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
             format!("run.{leaf}")
         };
         let mut document =
-            json!({"schema_version":6,"operation":operation,"host":host,"params":params});
+            json!({"schema_version":7,"operation":operation,"host":host,"params":params});
         if let Some(guard) = p.value("if-boot-id") {
             crate::domain::BootId::new(guard.to_string()).map_err(|e| e.to_string())?;
             document["if_boot_id"] = guard.into();
         }
         let raw = document.to_string();
-        if operation == "run.list" {
-            crate::helper::registry::validate(&operation, &params.to_string())
-                .map_err(|e| e.message)?;
-        } else if matches!(operation.as_str(), "run.watch" | "run.read" | "run.search") {
-            // Capability execution validates the complete structured request.
-        } else {
-            super::request::prepare(&operation, host, &params.to_string())
-                .map_err(|e| e.message)?;
-        }
         Ok(Input::Document(raw))
     })();
     Invocation {
         input,
+        stream,
         json: json || (group == "request" && !help),
         help,
         help_text,

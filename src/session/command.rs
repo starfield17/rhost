@@ -39,7 +39,8 @@ pub enum Session {
         until: Option<u64>,
         host: String,
         session: String,
-        offset: session::ReadOffset,
+        mode: session::ReadMode,
+        offset: Option<session::ReadOffset>,
         max_bytes: usize,
         timeout_nanos: i64,
     },
@@ -102,9 +103,14 @@ static READ_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("until", false, "exclusive source-byte end"),
     JSON,
     FlagSpec::value(
+        "mode",
+        false,
+        "raw byte log (default) or the rendered screen",
+    ),
+    FlagSpec::value(
         "since",
         false,
-        "byte offset to resume from; 0 reads the start",
+        "byte offset or 'last' to resume from the caller cursor",
     ),
     FlagSpec::value(
         "tail",
@@ -114,7 +120,7 @@ static READ_FLAGS: &[FlagSpec] = &[
     FlagSpec::value(
         "max-bytes",
         false,
-        "raw bytes per page; default 4096, range 4..262144",
+        "raw bytes per page; default 4096 (raw) or 65536 (screen)",
     ),
     FlagSpec::value(
         "timeout",
@@ -143,6 +149,7 @@ static ANY_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("command-file", false, ""),
     FlagSpec::value("data", false, ""),
     FlagSpec::value("key", false, ""),
+    FlagSpec::value("mode", false, ""),
     FlagSpec::value("since", false, ""),
     FlagSpec::value("tail", false, ""),
     FlagSpec::value("max-bytes", false, ""),
@@ -293,6 +300,16 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
             if let Err(message) = exact(2, "<host> <session>") {
                 return ParsedCommand::usage(Scope::Session, message);
             }
+            let mode = match value("mode").as_deref() {
+                None | Some("raw") => session::ReadMode::Raw,
+                Some("screen") => session::ReadMode::Screen,
+                Some(other) => {
+                    return ParsedCommand::usage(
+                        Scope::Session,
+                        format!("--mode must be raw or screen, not {other:?}"),
+                    );
+                }
+            };
             let since_raw = value("since");
             let tail_raw = value("tail");
             let offset = match (since_raw, tail_raw) {
@@ -302,17 +319,20 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
                         "--since and --tail are mutually exclusive",
                     );
                 }
+                (Some(raw), None) if raw == "last" => Some(session::ReadOffset::Last),
                 (Some(raw), None) => match raw.parse::<u64>() {
-                    Ok(value) => session::ReadOffset::Since(value),
+                    Ok(value) => Some(session::ReadOffset::Since(value)),
                     Err(_) => {
                         return ParsedCommand::usage(
                             Scope::Session,
-                            format!("--since must be a byte offset, not {raw:?}"),
+                            format!(
+                                "--since must be a byte offset, not {raw:?}. Use last to resume."
+                            ),
                         );
                     }
                 },
                 (None, Some(raw)) => match raw.parse::<u64>() {
-                    Ok(value) => session::ReadOffset::Tail(value),
+                    Ok(value) => Some(session::ReadOffset::Tail(value)),
                     Err(_) => {
                         return ParsedCommand::usage(
                             Scope::Session,
@@ -320,19 +340,23 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
                         );
                     }
                 },
-                (None, None) => session::ReadOffset::Since(0),
+                (None, None) => None,
+            };
+            let (default_max, limit) = match mode {
+                session::ReadMode::Raw => (4096, session::MAX_READ_BYTES),
+                session::ReadMode::Screen => (
+                    session::DEFAULT_SCREEN_READ_BYTES,
+                    session::MAX_SCREEN_READ_BYTES,
+                ),
             };
             let max_bytes = match parsed.value("max-bytes") {
-                None => 4096,
+                None => default_max,
                 Some(raw) => match raw.parse::<usize>() {
-                    Ok(value) if (4..=session::MAX_READ_BYTES).contains(&value) => value,
+                    Ok(value) if (4..=limit).contains(&value) => value,
                     _ => {
                         return ParsedCommand::usage(
                             Scope::Session,
-                            format!(
-                                "--max-bytes must be between 4 and {}",
-                                session::MAX_READ_BYTES
-                            ),
+                            format!("--max-bytes must be between 4 and {limit}"),
                         );
                     }
                 },
@@ -345,6 +369,7 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
                 until,
                 host: operands[0].clone(),
                 session: operands[1].clone(),
+                mode,
                 offset,
                 max_bytes,
                 timeout_nanos: match timeout(&parsed, READ_TIMEOUT) {

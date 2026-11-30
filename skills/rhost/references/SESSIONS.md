@@ -80,6 +80,10 @@ mutually exclusive. With `--tail N --max-bytes M`, reading starts N bytes back
 from the measured log end and returns at most M source bytes. `--tail 0`
 returns an empty page at that end. Concurrent appends are left for later reads;
 `data.size` describes the measured window, not a promise that no newer output exists.
+Use `--since last` to resume the last successful raw read of the same canonical
+session. Use `--mode screen` for a rendered pane snapshot with rows, columns and
+a truncation indicator. Screen mode takes `--max-bytes` and rejects raw offsets.
+
 Byte cursors must come from the response, not the rendered text length: terminal
 sequences are removed from displayed content.
 

@@ -144,6 +144,7 @@ pub fn key(value: &str) -> Result<u64, Error> {
         .map_err(|_| invalid("invalid key expiry"))?;
     if seconds == 0
         || expiry.starts_with('0')
+        || !expiry.bytes().all(|c| c.is_ascii_digit())
         || expiry.len() > 12
         || random.len() != 64
         || !random

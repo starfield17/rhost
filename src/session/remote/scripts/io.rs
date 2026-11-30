@@ -55,6 +55,21 @@ pub fn send(name_or_id: &str, kind: SendKind, payload: &str) -> String {
     out.push_str("echo RHOST_OK=sent\n");
     out
 }
+/// Resolves a caller-supplied name or id to the canonical session id. This is
+/// what lets a local caller cursor be keyed by identity even when the caller
+/// typed a name.
+pub fn resolve(name_or_id: &str) -> String {
+    let mut out = String::new();
+    out.push_str(&preamble());
+    out.push_str(RESOLVE_FUNC);
+    out.push_str(&format!(
+        "RHOST_RESOLVE {} || {{ echo RHOST_ERR=nosession; exit 0; }}\n",
+        shell::quote(name_or_id)
+    ));
+    out.push_str("echo \"RHOST_ID=$RHOST_ID\"\n");
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadOffset {
     Since(u64),
@@ -103,6 +118,54 @@ pub fn read(name_or_id: &str, offset: ReadOffset, max_bytes: usize) -> String {
     out.push_str("echo \"RHOST_FROM=$since\"\n");
     out.push_str("echo \"RHOST_NEXT=$((since + inc))\"\n");
     out.push_str("echo \"RHOST_SIZE=$size\"\n");
+    out.push_str("printf '%s\\n' \"$page\"\n");
+    out
+}
+
+/// Returns the rendered pane, its dimensions, and whether the byte bound held
+/// back content. Unlike `read`, this is a snapshot: there is no cursor and no
+/// append race to reconcile.
+pub fn read_screen(name_or_id: &str, max_bytes: usize) -> String {
+    let max_bytes = if max_bytes == 0 {
+        crate::session::DEFAULT_SCREEN_READ_BYTES
+    } else {
+        max_bytes
+    };
+    let mut out = String::new();
+    out.push_str(&preamble());
+    out.push_str(RESOLVE_FUNC);
+    out.push_str(&format!(
+        "RHOST_RESOLVE {} || {{ echo RHOST_ERR=nosession; exit 0; }}\n",
+        shell::quote(name_or_id)
+    ));
+    out.push_str("echo \"RHOST_ID=$RHOST_ID\"\n");
+    out.push_str(TMUX_PREFLIGHT);
+    out.push_str("TMUX=\"$RHOST_TMUX\"\n");
+    out.push_str(
+        "tmux has-session -t \"$TMUX\" 2>/dev/null || { echo RHOST_ERR=nosession; exit 0; }\n",
+    );
+    out.push_str("dims=$(tmux display-message -p -t \"$TMUX:0.0\" '#{pane_height} #{pane_width}' 2>/dev/null)\n");
+    out.push_str("rows=${dims%% *}; cols=${dims#* }\n");
+    out.push_str("case \"$rows\" in ''|*[!0-9]*) echo RHOST_ERR=protocol; exit 0;; esac\n");
+    out.push_str("case \"$cols\" in ''|*[!0-9]*) echo RHOST_ERR=protocol; exit 0;; esac\n");
+    out.push_str(&format!("lim={max_bytes}\n"));
+    out.push_str(
+        r#"page=$(set -o pipefail
+  tmux capture-pane -t "$TMUX:0.0" -p -J 2>/dev/null |
+    { head -c "$((lim + 1))" && cat >/dev/null; } | base64 -w0
+) || { echo RHOST_ERR=protocol; exit 0; }
+total=$((${#page} / 4 * 3))
+case "$page" in *==) total=$((total - 2));; *=) total=$((total - 1));; esac
+truncated=0
+if [ "$total" -gt "$lim" ]; then
+  truncated=1
+  page=$(printf '%s' "$page" | base64 -d | head -c "$lim" | base64 -w0)
+fi
+"#,
+    );
+    out.push_str("echo \"RHOST_ROWS=$rows\"\n");
+    out.push_str("echo \"RHOST_COLS=$cols\"\n");
+    out.push_str("echo \"RHOST_TRUNCATED=$truncated\"\n");
     out.push_str("printf '%s\\n' \"$page\"\n");
     out
 }

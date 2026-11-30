@@ -112,9 +112,9 @@ impl ServerHandler for Server {
     }
 }
 fn tools() -> Result<Vec<(String, Tool)>, String> {
-    let schema: Value = serde_json::from_str(include_str!("../../schemas/request-v6.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../../schemas/request-v7.schema.json"))
         .map_err(|e| e.to_string())?;
-    let result: Value = serde_json::from_str(include_str!("../../schemas/result-v6.schema.json"))
+    let result: Value = serde_json::from_str(include_str!("../../schemas/result-v7.schema.json"))
         .map_err(|e| e.to_string())?;
     let operations = schema["properties"]["operation"]["enum"]
         .as_array()
@@ -179,6 +179,9 @@ fn tools() -> Result<Vec<(String, Tool)>, String> {
             "fs.changeset.prune" => {
                 "Explicitly remove eligible expired terminal changeset journals, ending their recovery retention."
             }
+            "run.wait" => {
+                "Wait for terminal Run evidence with a bounded local observation. Cancellation leaves the Run active."
+            }
             "run.watch" => {
                 "Wait for Run state and completion. Include a cursor or byte budget to follow retained raw output and resume from next."
             }
@@ -210,7 +213,7 @@ fn tools() -> Result<Vec<(String, Tool)>, String> {
             "fs.write" | "fs.patch" => {
                 "Apply a hash-guarded file edit. Inspect mutation evidence even on failure."
             }
-            _ => "Perform one typed remote operation and return its schema-v6 envelope.",
+            _ => "Perform one typed remote operation and return its schema-v7 envelope.",
         };
         let mut tool = Tool::new(
             format!("rhost_{}", operation.replace('.', "_")),

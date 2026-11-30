@@ -22,8 +22,10 @@ pub(crate) fn timeout(ms: u64, seconds: u64) -> Result<Duration, Error> {
         Duration::from_millis(ms)
     })
 }
-fn optional<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    u64::deserialize(d).map(Some)
+fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 fn boolean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     bool::deserialize(d).map(Some)
@@ -55,7 +57,7 @@ struct List {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Exec {
-    #[serde(default = "page")]
+    #[serde(default = "exec_page")]
     max_bytes: usize,
     session: String,
     command: String,
@@ -73,23 +75,49 @@ struct Send {
     #[serde(default, deserialize_with = "boolean")]
     enter: Option<bool>,
 }
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Raw,
+    Screen,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Since {
+    Number(u64),
+    Last(Last),
+}
+#[derive(Deserialize)]
+enum Last {
+    #[serde(rename = "last")]
+    Last,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
     #[serde(default, deserialize_with = "optional")]
     until: Option<u64>,
     session: String,
+    #[serde(default)]
+    mode: Mode,
     #[serde(default, deserialize_with = "optional")]
-    since: Option<u64>,
+    since: Option<Since>,
     #[serde(default, deserialize_with = "optional")]
     tail: Option<u64>,
-    #[serde(default = "page")]
-    max_bytes: usize,
+    #[serde(default, deserialize_with = "optional")]
+    max_bytes: Option<usize>,
     #[serde(default)]
     timeout_ms: u64,
 }
-fn page() -> usize {
+fn exec_page() -> usize {
     4096
+}
+fn page(mode: Mode) -> usize {
+    match mode {
+        Mode::Raw => exec_page(),
+        Mode::Screen => crate::session::DEFAULT_SCREEN_READ_BYTES,
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,21 +175,30 @@ pub(crate) fn prepare(operation: &str, raw: &str) -> Result<Request, Error> {
         }
         "session.read" => {
             let p: Read = parse(raw)?;
+            if p.since.is_some() && p.tail.is_some() {
+                return Err(Error::new(
+                    "CONFIG_INVALID",
+                    "since and tail are mutually exclusive",
+                ));
+            }
             let offset = match (p.since, p.tail) {
-                (Some(_), Some(_)) => {
-                    return Err(Error::new(
-                        "CONFIG_INVALID",
-                        "since and tail are mutually exclusive",
-                    ));
-                }
-                (_, Some(tail)) => super::ReadOffset::Tail(tail),
-                (since, None) => super::ReadOffset::Since(since.unwrap_or(0)),
+                (Some(Since::Number(value)), None) => Some(super::ReadOffset::Since(value)),
+                (Some(Since::Last(Last::Last)), None) => Some(super::ReadOffset::Last),
+                (None, Some(tail)) => Some(super::ReadOffset::Tail(tail)),
+                (None, None) => None,
+                _ => unreachable!("since and tail were checked above"),
             };
+            let mode = match p.mode {
+                Mode::Raw => super::ReadMode::Raw,
+                Mode::Screen => super::ReadMode::Screen,
+            };
+            let max_bytes = p.max_bytes.unwrap_or_else(|| page(p.mode));
             Request::Read {
                 until: p.until,
                 session: p.session,
+                mode,
                 offset,
-                max_bytes: p.max_bytes,
+                max_bytes,
                 timeout: timeout(p.timeout_ms, READ_TIMEOUT.as_secs())?,
             }
         }
@@ -179,4 +216,75 @@ pub(crate) fn prepare(operation: &str, raw: &str) -> Result<Request, Error> {
         _ => return Err(Error::new("USAGE_ERROR", "unknown session operation")),
     };
     Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::{ReadMode, ReadOffset};
+
+    fn read(raw: &str) -> Result<Request, Error> {
+        prepare("session.read", raw)
+    }
+
+    fn fields(request: &Request) -> (ReadMode, Option<ReadOffset>, usize) {
+        match request {
+            Request::Read {
+                mode,
+                offset,
+                max_bytes,
+                ..
+            } => (*mode, *offset, *max_bytes),
+            _ => panic!("not a read request"),
+        }
+    }
+
+    #[test]
+    fn since_accepts_last_and_modes_get_their_own_default_budget() {
+        let (mode, offset, max) = fields(
+            &read(r#"{"session":"work","since":"last"}"#).unwrap_or_else(|e| panic!("{e:?}")),
+        );
+        assert_eq!(mode, ReadMode::Raw);
+        assert_eq!(offset, Some(ReadOffset::Last));
+        assert_eq!(max, 4096);
+
+        let (mode, offset, max) = fields(
+            &read(r#"{"session":"work","mode":"screen"}"#).unwrap_or_else(|e| panic!("{e:?}")),
+        );
+        assert_eq!(mode, ReadMode::Screen);
+        assert_eq!(offset, None);
+        assert_eq!(max, crate::session::DEFAULT_SCREEN_READ_BYTES);
+
+        let (_, offset, _) =
+            fields(&read(r#"{"session":"work","since":7}"#).unwrap_or_else(|e| panic!("{e:?}")));
+        assert_eq!(offset, Some(ReadOffset::Since(7)));
+    }
+
+    #[test]
+    fn screen_rejects_cursors_and_each_mode_has_its_ceiling() {
+        for raw in [
+            r#"{"session":"work","mode":"screen","since":"last"}"#,
+            r#"{"session":"work","mode":"screen","since":0}"#,
+            r#"{"session":"work","mode":"screen","tail":4}"#,
+            r#"{"session":"work","mode":"screen","until":4}"#,
+            r#"{"session":"work","mode":"raw","max_bytes":262145}"#,
+        ] {
+            let Err(error) = read(raw).and_then(|request| request.validate()) else {
+                panic!("{raw} was accepted");
+            };
+            assert_eq!(error.code, "CONFIG_INVALID", "{raw}");
+        }
+        let request = read(r#"{"session":"work","mode":"screen","max_bytes":1048576}"#)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(request.validate().is_ok());
+    }
+
+    #[test]
+    fn a_cursor_and_tail_stay_mutually_exclusive_in_json() {
+        let Err(error) = read(r#"{"session":"work","since":0,"tail":4}"#) else {
+            panic!("since and tail were both accepted");
+        };
+        assert_eq!(error.code, "CONFIG_INVALID");
+        assert!(read(r#"{"session":"work","mode":"tty"}"#).is_err());
+    }
 }

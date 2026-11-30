@@ -17,13 +17,14 @@ it names.
 | Path | Owns |
 | --- | --- |
 | `domain/` | values, transitions, completion evidence, CAS intents (pure) |
+| `caller/` | private best-effort generation, edit observations, Run intents and cursors |
 | `helper/` | native helper sources, RH01 and RH02 codecs, preparation and raw SSH invocation |
 | `request/` | closed outer JSON requests and delivery-neutral capability composition |
 | `mcp/` | official SDK stdio adapter, scoped observation cancellation |
 | `runs/` | recoverable Run requests, CLI views, validation and observation DTOs |
 | `transport/` | the OpenSSH child, the wrapper protocol, the process loop |
 | `remote/` | the one submit-a-program path and the `Error` taxonomy |
-| `wire/` | the schema-v6 envelope, delivery, and the shared execution DTO |
+| `wire/` | the schema-v7 envelope, delivery, and the shared execution DTO |
 | `cli/` | flag tables, the argv scanner, `Sink`/`Failure` — capability-agnostic |
 | `dispatch/` | the whole-argv grammar, the subcommand inventory, help prose, routing |
 | `audit/` | the local JSON Lines trail, its command, and the shared `Timer` |
@@ -71,7 +72,7 @@ it names.
   stays a neighbor, not a member.
 - `session/`: `command`/`run`/`dto`/`render` plus `ops` (create, exec, io,
   lifecycle, errors, shared) and `remote` (the helper `scripts` and their
-  `protocol`). The session itself is remote state; nothing here is remembered
+  `protocol`). The session lives remotely; the caller ledger can retain offsets
   between invocations. `session attach` is the one schema operation refused with
   `USAGE_ERROR`.
 - `tunnel/`: `record` owns the id and the on-disk record, `master` owns the

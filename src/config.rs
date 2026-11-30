@@ -85,6 +85,10 @@ pub fn state_dir() -> PathBuf {
     std::env::temp_dir().join("rhost-state").join(APP_NAME)
 }
 
+pub(crate) fn v7_caller_dir() -> PathBuf {
+    state_dir().join("v7").join("caller")
+}
+
 /// The state root this major version owns.
 ///
 /// v4 writes under its own namespace so it can neither adopt nor delete what a

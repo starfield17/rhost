@@ -1,4 +1,4 @@
-//! The schema-v6 view of a tunnel.
+//! The schema-v7 view of a tunnel.
 //!
 use super::Tunnel as TunnelData;
 use crate::wire::Envelope;
@@ -41,7 +41,7 @@ pub fn tunnel<'a>(
     value: &'a TunnelData,
 ) -> Envelope<TunnelDto<'a>> {
     Envelope {
-        schema_version: 6,
+        schema_version: 7,
         operation,
         ok: true,
         host: (!host.is_empty()).then(|| host.to_string()),
@@ -57,7 +57,7 @@ pub struct TunnelsDto<'a> {
 
 pub fn tunnels(rows: &[TunnelData]) -> Envelope<TunnelsDto<'_>> {
     Envelope {
-        schema_version: 6,
+        schema_version: 7,
         operation: "tunnel.list",
         ok: true,
         host: None,
@@ -78,7 +78,7 @@ pub struct TunnelClosedDto<'a> {
 
 pub fn tunnel_closed(id: &str) -> Envelope<TunnelClosedDto<'_>> {
     Envelope {
-        schema_version: 6,
+        schema_version: 7,
         operation: "tunnel.close",
         ok: true,
         host: None,

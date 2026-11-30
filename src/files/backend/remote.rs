@@ -126,7 +126,7 @@ impl HelperRefusal {
 /// an error, which the caller reports as `INTERNAL` rather than a code an agent
 /// might branch on.
 pub fn known_refusal_code(code: &str) -> Option<&'static str> {
-    const CODES: [&str; 21] = [
+    const CODES: [&str; 22] = [
         "STATE_CAPACITY_EXCEEDED",
         "QUERY_EXPIRED",
         "QUERY_NOT_FOUND",
@@ -146,6 +146,7 @@ pub fn known_refusal_code(code: &str) -> Option<&'static str> {
         "INVALID_TEXT",
         "SYNC_REJECTED",
         "REMOTE_DEPENDENCY_MISSING",
+        "UNSUPPORTED_MEDIA",
         "INTERNAL",
         "USAGE_ERROR",
     ];

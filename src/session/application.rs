@@ -38,7 +38,8 @@ pub(crate) enum Request {
     Read {
         until: Option<u64>,
         session: String,
-        offset: ops::ReadOffset,
+        mode: ops::ReadMode,
+        offset: Option<ops::ReadOffset>,
         max_bytes: usize,
         timeout: Duration,
     },
@@ -90,9 +91,22 @@ impl Request {
                     return Err(invalid("no valid command given".into()));
                 }
             }
-            Self::Read { max_bytes, .. } => {
-                if !(4..=super::MAX_READ_BYTES).contains(max_bytes) {
+            Self::Read {
+                mode,
+                offset,
+                until,
+                max_bytes,
+                ..
+            } => {
+                let limit = match mode {
+                    ops::ReadMode::Raw => super::MAX_READ_BYTES,
+                    ops::ReadMode::Screen => super::MAX_SCREEN_READ_BYTES,
+                };
+                if !(4..=limit).contains(max_bytes) {
                     return Err(invalid("invalid read budget".into()));
+                }
+                if *mode == ops::ReadMode::Screen && (offset.is_some() || until.is_some()) {
+                    return Err(invalid("screen mode rejects since, tail and until".into()));
                 }
             }
             Self::Send {
@@ -220,18 +234,24 @@ pub(crate) fn execute(
         Request::Read {
             until,
             session,
+            mode,
             offset,
             max_bytes,
             timeout,
-        } => ops::read_observed_until(
-            &observation,
-            host,
-            session,
-            *offset,
-            *max_bytes,
-            *timeout,
-            *until,
-        )
+        } => match mode {
+            ops::ReadMode::Raw => ops::read_observed_until(
+                &observation,
+                host,
+                session,
+                *offset,
+                *max_bytes,
+                *timeout,
+                *until,
+            ),
+            ops::ReadMode::Screen => {
+                ops::screen_observed(&observation, host, session, *max_bytes, *timeout)
+            }
+        }
         .map(Outcome::Read),
         Request::Recover { session, timeout } => {
             ops::recover_observed(&observation, host, session, *timeout).map(Outcome::Recovered)

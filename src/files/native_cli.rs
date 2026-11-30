@@ -6,6 +6,9 @@ pub(super) struct Options<'a> {
     pub operation: &'a str,
     pub from: &'a str,
     pub guard: Option<&'a str>,
+    /// `Some(false)` only when `fs find`/`fs search` was given
+    /// `--no-default-excludes`; `None` leaves the document's value intact.
+    pub default_excludes: Option<bool>,
     pub json: bool,
 }
 pub(super) fn run(
@@ -19,6 +22,7 @@ pub(super) fn run(
         operation,
         from,
         guard,
+        default_excludes,
         json,
     } = options;
     let result = (|| {
@@ -54,6 +58,7 @@ pub(super) fn run(
             &raw,
             cancelled,
             guard.as_ref(),
+            default_excludes,
         ))
     })();
     let outcome = match result {

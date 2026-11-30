@@ -10,16 +10,16 @@ pub(super) struct Watch {
     pub generation: String,
     pub run_id: String,
     #[serde(default = "wait")]
-    wait_ms: u32,
+    pub wait_ms: u32,
     #[serde(default, deserialize_with = "specified")]
-    stdout_since: Option<u64>,
+    pub stdout_since: Option<u64>,
     #[serde(default, deserialize_with = "specified")]
-    stderr_since: Option<u64>,
+    pub stderr_since: Option<u64>,
     #[serde(default, deserialize_with = "specified")]
-    max_bytes: Option<u32>,
+    pub max_bytes: Option<u32>,
 }
 
-fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -71,11 +71,22 @@ impl Page {
 }
 
 impl Watch {
+    pub fn validate(&self) -> Result<(), Error> {
+        super::request::generation(&self.generation)?;
+        super::request::key(&self.run_id)?;
+        if self.wait_ms > 300000 || self.max_bytes.is_some_and(|cap| cap == 0 || cap > 1048576) {
+            return Err(Error::new("CONFIG_INVALID", "invalid FOLLOW bounds")
+                .with_recovery(crate::domain::Recovery::invalid()));
+        }
+        Ok(())
+    }
+
     pub fn execute(
         &self,
         helper: &Helper<'_>,
         pool: Option<&mux::Pool>,
         mut body: Writer,
+        mut stream: Option<&mut super::wait::Stream<'_>>,
     ) -> Result<Value, Error> {
         let enabled =
             self.stdout_since.is_some() || self.stderr_since.is_some() || self.max_bytes.is_some();
@@ -84,10 +95,7 @@ impl Watch {
         } else {
             0
         };
-        if self.wait_ms > 300000 || cap > 1048576 || self.max_bytes == Some(0) {
-            return Err(Error::new("CONFIG_INVALID", "invalid FOLLOW bounds")
-                .with_recovery(crate::domain::Recovery::invalid()));
-        }
+        self.validate()?;
         let mut pages = [
             self.stdout_since.unwrap_or(0),
             self.stderr_since.unwrap_or(0),
@@ -109,7 +117,8 @@ impl Watch {
             |kind, bytes| match kind {
                 mux::DATA if enabled => {
                     let mut r = Reader::new(bytes);
-                    let page = match r.byte()? {
+                    let which = r.byte()?;
+                    let page = match which {
                         1 => &mut pages[0],
                         2 => &mut pages[1],
                         _ => return Err(protocol("invalid FOLLOW stream")),
@@ -117,7 +126,11 @@ impl Watch {
                     let from = r.long()?;
                     let bytes = r.bytes()?;
                     r.done()?;
-                    page.append(from, bytes, cap as usize)
+                    page.append(from, bytes, cap as usize)?;
+                    if let Some(stream) = stream.as_mut() {
+                        stream(which, bytes)?;
+                    }
+                    Ok(())
                 }
                 mux::COMPLETION if enabled && completion.is_none() => {
                     let evidence = self.decode(kind, &crate::helper::codec::result(bytes)?)?;

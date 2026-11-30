@@ -38,17 +38,19 @@ pub use dto::{
     session_exec_status, session_failure, session_read, session_recover, session_sent, sessions,
 };
 pub use ops::{
-    CreateOptions, Created, CreationStatus, ExecOptions, Info, ReadOffset, Recover, SendOptions,
-    close, create, exec, list, read, recover, send,
+    CreateOptions, Created, CreationStatus, ExecOptions, Info, ReadMode, ReadOffset, Recover,
+    SendOptions, close, create, exec, list, read, recover, send,
 };
 pub use remote::protocol::{
-    ExecResult, HelperFailure, ListEntry, ReadResult, field, parse_exec, parse_list, parse_read,
+    ExecResult, HelperFailure, ListEntry, ReadResult, ScreenResult, field, parse_exec, parse_list,
+    parse_read, parse_resolve, parse_screen,
 };
 pub use run::run;
 
 pub(crate) use remote::scripts::{
     SendKind, close as close_script, create as create_script, list as list_script,
-    read as read_script, recover as recover_script, send as send_script,
+    read as read_script, read_screen as read_screen_script, recover as recover_script,
+    resolve as resolve_script, send as send_script,
 };
 
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,10 @@ pub const DEFAULT_SHELL: &str = "bash";
 
 /// Default and maximum raw-byte page budget for `session read`.
 pub const MAX_READ_BYTES: usize = 256 * 1024;
+
+/// Default and maximum `session read --mode screen` budget, in rendered bytes.
+pub const DEFAULT_SCREEN_READ_BYTES: usize = 64 * 1024;
+pub const MAX_SCREEN_READ_BYTES: usize = 1024 * 1024;
 
 /// The most pane bytes one `session exec` inlines into its helper answer before
 /// it reports truncation. The base64 form, plus the other line-protocol fields,

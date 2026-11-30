@@ -6,6 +6,22 @@ interactive terminal state belongs to [sessions](SESSIONS.md).
 
 ## Prepare and retain identity
 
+Omit `--generation` and `--key` to let rhost prepare the namespace and assign
+a key using the remote clock. Use `--tag` to reuse that key across retries of the
+same launch, and `--ttl` to set its lifetime (default 1h). A changed launch with
+an active tag returns `RUN_CONFLICT` before SSH. Keep the explicit identity
+for recovery from other clients or after clearing local caller state.
+
+```bash
+rhost run start gpu --tag build-check --command "make check" --json
+rhost run wait gpu "<run-id>" --timeout 10m --stream
+```
+
+`run wait` exits with the Run exit status. A local timeout or interrupt ends
+observation while the Run continues. Use `--json` for the terminal snapshot or
+`--stream` for raw output on stdout and stderr.
+
+
 
 ```bash
 rhost helper prepare gpu --json
@@ -58,7 +74,7 @@ outside the leaf. Treat this as process-lifetime containment for cooperative
 jobs under the SSH account.
 
 Use absolute program paths and explicit `--env KEY=VALUE` where reproducibility
-matters. Environment inheritance defaults to false; `--inherit-env` explicitly
+matters. Environment inheritance defaults to true; `--inherit-env` explicitly
 inherits the SSH invocation environment. Shell programs use `--command`, an
 absolute `--shell` (default `/bin/sh`), and optional `--login`. No profile is
 implicitly loaded for argv execution. This is an explicit environment contract,
@@ -120,7 +136,7 @@ Leader completion is independent of open streams and unread or unavailable logs.
 Pass `--stdout-since`, `--stderr-since`, or `--max-bytes` to follow output.
 An omitted cursor starts at zero and the default budget is 4096 bytes per stream.
 Each stream returns base64 bytes with `from` and `next`. Reconnect and pass the
-reported `next` values to resume. `unavailable_after` counts observed bytes
+reported `next` values or `last` to resume. `unavailable_after` counts observed bytes
 discarded beyond the retained prefix. The leader's `completion` can arrive
 while either stream is still open.
 

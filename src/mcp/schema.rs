@@ -105,6 +105,7 @@ struct Bundle<'a> {
     source: &'a Value,
     names: BTreeMap<String, String>,
     definitions: Map<String, Value>,
+    uses: BTreeMap<String, usize>,
 }
 impl Bundle<'_> {
     fn visit(&mut self, value: &mut Value) -> Result<(), String> {
@@ -134,7 +135,7 @@ impl Bundle<'_> {
                     let name = if let Some(name) = self.names.get(&original) {
                         name.clone()
                     } else {
-                        let name = format!("d{}", self.names.len());
+                        let name = self.names.len().to_string();
                         self.names.insert(original.clone(), name.clone());
                         let mut target = self
                             .source
@@ -145,6 +146,7 @@ impl Bundle<'_> {
                         self.definitions.insert(name.clone(), target);
                         name
                     };
+                    *self.uses.entry(name.clone()).or_default() += 1;
                     *reference = format!("#/$defs/{name}").into();
                 }
                 for v in map.values_mut() {
@@ -161,16 +163,57 @@ fn bundle(source: &Value, mut selected: Value) -> Result<Value, String> {
         source,
         names: BTreeMap::new(),
         definitions: Map::new(),
+        uses: BTreeMap::new(),
     };
     if let Some(map) = selected.as_object_mut() {
         map.remove("$id");
     }
     b.visit(&mut selected)?;
+    let mut single_use = Map::new();
+    for (name, _) in b.uses.into_iter().filter(|(_, count)| *count == 1) {
+        if let Some(target) = b.definitions.remove(&name) {
+            single_use.insert(name, target);
+        }
+    }
+    inline(&mut selected, &mut single_use);
+    for target in b.definitions.values_mut() {
+        inline(target, &mut single_use);
+    }
+    b.definitions.extend(single_use);
     if !b.definitions.is_empty() {
         selected["$defs"] = Value::Object(b.definitions);
     }
     compact(&mut selected);
     Ok(selected)
+}
+
+/// Inlining a single-use local definition avoids carrying both its name and
+/// reference in the advertised schema. Objects with sibling rules keep the
+/// reference so the same intersection is preserved.
+fn inline(value: &mut Value, single_use: &mut Map<String, Value>) {
+    if let Some(object) = value.as_object()
+        && object.len() == 1
+        && let Some(name) = object
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix("#/$defs/"))
+        && let Some(target) = single_use.remove(name)
+    {
+        *value = target;
+    }
+    match value {
+        Value::Object(object) => {
+            for child in object.values_mut() {
+                inline(child, single_use);
+            }
+        }
+        Value::Array(array) => {
+            for child in array {
+                inline(child, single_use);
+            }
+        }
+        _ => {}
+    }
 }
 /// Walk schema positions only: property names and const/enum data are opaque.
 fn compact(v: &mut Value) {

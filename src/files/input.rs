@@ -58,19 +58,25 @@ pub(super) fn parse_patch_document(
         .and_then(Value::as_array)
         .filter(|edits| !edits.is_empty())
         .ok_or_else(|| Error::new("CONFIG_INVALID", "patch document has no edits"))?;
+    // An explicit `--if-hash` wins; otherwise the document may carry one. A
+    // hashless document is allowed here because the caller ledger can still
+    // supply the last observed hash, and the use-case refuses fail-closed when
+    // neither exists.
     let carried = match override_hash {
-        Some(hash) if !hash.is_empty() => hash.to_string(),
-        _ => parsed
-            .get("sha256")
-            .and_then(Value::as_str)
-            .filter(|hash| !hash.is_empty())
-            .map(str::to_string)
-            .ok_or_else(|| {
-                Error::new(
+        Some(hash) if !hash.is_empty() => Some(hash.to_string()),
+        Some(_) => {
+            return Err(Error::new("CONFIG_INVALID", "--if-hash must not be empty"));
+        }
+        None => match parsed.get("sha256") {
+            None => None,
+            Some(Value::String(hash)) if !hash.is_empty() => Some(hash.clone()),
+            Some(_) => {
+                return Err(Error::new(
                     "CONFIG_INVALID",
-                    "patch document has no sha256: read the file first and carry its hash",
-                )
-            })?,
+                    "patch document sha256 must be a non-empty string",
+                ));
+            }
+        },
     };
 
     let edits: Vec<Edit> = raw_edits
@@ -85,7 +91,7 @@ pub(super) fn parse_patch_document(
         })
         .collect::<Result<_, _>>()?;
     validate_edits(&edits)?;
-    Ok((edits, Some(carried)))
+    Ok((edits, carried))
 }
 
 pub(super) fn validate_edits(edits: &[Edit]) -> Result<(), Error> {
@@ -217,17 +223,19 @@ mod tests {
     }
 
     #[test]
-    fn document_structure_keeps_the_existing_config_answer() {
+    fn document_structure_distinguishes_missing_hash_from_missing_edits() {
         for (document, wanted) in [
-            (br#"{"edits":[]}"#.as_slice(), "CONFIG_INVALID"),
-            (br#"{"edits":{}}"#.as_slice(), "CONFIG_INVALID"),
+            (br#"{"edits":[]}"#.as_slice(), Some("CONFIG_INVALID")),
+            (br#"{"edits":{}}"#.as_slice(), Some("CONFIG_INVALID")),
+            // A well-formed edit list may omit sha256; the caller ledger is
+            // consulted later and the use-case still fails closed.
             (
                 br#"{"edits":[{"start":1,"end":1,"text":"x"}]}"#.as_slice(),
-                "CONFIG_INVALID",
+                None,
             ),
         ] {
             let error = parse_patch_document(document, None).err();
-            assert_eq!(error.map(|error| error.code), Some(wanted));
+            assert_eq!(error.map(|error| error.code), wanted);
         }
     }
 

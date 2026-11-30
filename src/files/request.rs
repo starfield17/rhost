@@ -1,35 +1,44 @@
 //! Structured file parameters are parsed once, before helper preparation.
 use super::backend::{Edit, WriteResult};
+use super::ops::edit_hash;
 use crate::helper::Helper;
 use crate::remote::Error;
 use crate::transport::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+const IMAGE_DEFAULT_BYTES: usize = 2 * 1024 * 1024;
+const IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
     path: String,
+    #[serde(default, deserialize_with = "optional_hash")]
+    format: Option<String>,
     #[serde(default, deserialize_with = "optional_number")]
     offset_bytes: Option<u64>,
     #[serde(default, deserialize_with = "optional_hash")]
     if_hash: Option<String>,
     #[serde(default, deserialize_with = "optional_number")]
     timeout_ms: Option<u64>,
-    #[serde(default = "one")]
-    start: u64,
-    #[serde(default = "lines")]
-    lines: u64,
-    #[serde(default = "cap")]
-    max_bytes: usize,
+    #[serde(default)]
+    start: Option<u64>,
+    #[serde(default)]
+    lines: Option<u64>,
+    #[serde(default, deserialize_with = "optional_size")]
+    max_bytes: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Write {
     path: String,
     content: String,
-    #[serde(default, deserialize_with = "supplied_hash")]
-    if_hash: String,
+    #[serde(default, deserialize_with = "optional_hash")]
+    if_hash: Option<String>,
+    #[serde(default)]
+    create: bool,
     #[serde(default)]
     parents: bool,
     #[serde(default, deserialize_with = "nonnull_mode")]
@@ -39,7 +48,8 @@ struct Write {
 #[serde(deny_unknown_fields)]
 struct Patch {
     path: String,
-    if_hash: String,
+    #[serde(default, deserialize_with = "optional_hash")]
+    if_hash: Option<String>,
     edits: Vec<Edit>,
 }
 fn optional_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
@@ -51,10 +61,8 @@ fn optional_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String
 fn nonnull_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
 }
-fn supplied_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let text = String::deserialize(d)?;
-    crate::domain::Sha256::new(text.clone()).map_err(serde::de::Error::custom)?;
-    Ok(text)
+fn optional_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<usize>, D::Error> {
+    usize::deserialize(d).map(Some)
 }
 fn hash(s: &str) -> Result<(), Error> {
     crate::domain::Sha256::new(s.to_string())
@@ -63,15 +71,6 @@ fn hash(s: &str) -> Result<(), Error> {
             Error::new("CONFIG_INVALID", e.to_string())
                 .with_recovery(crate::domain::Recovery::invalid())
         })
-}
-fn one() -> u64 {
-    1
-}
-fn lines() -> u64 {
-    200
-}
-fn cap() -> usize {
-    8192
 }
 fn parse<T: for<'a> Deserialize<'a>>(s: &str) -> Result<T, Error> {
     serde_json::from_str(s).map_err(|e| {
@@ -85,33 +84,30 @@ fn path(s: &str) -> Result<(), Error> {
             .with_recovery(crate::domain::Recovery::invalid())
     })
 }
-fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Value, Error> {
+fn execute_simple(
+    helper: &Helper<'_>,
+    host: &str,
+    operation: &str,
+    raw: &str,
+) -> Result<Value, Error> {
     let result = (|| {
-        let (payload, budget) = (|| -> Result<_, Error> {
-        let (payload, budget) = match operation {
+        let requested: Option<Read> = (operation == "fs.read").then(|| parse(raw)).transpose()?;
+        let (payload, cap, requested_path) = (|| -> Result<_, Error> {
+        let (payload, cap) = match operation {
             "fs.read" => {
-                let p: Read = parse(raw)?;
+                let p = requested.as_ref().ok_or_else(bad_answer)?;
                 path(&p.path)?;
-                if p.start == 0 || p.lines == 0 || p.max_bytes == 0 || p.max_bytes > 8 * 1024 * 1024
-                {
-                    return Err(Error::new("CONFIG_INVALID", "invalid read bounds"));
-                }
-                if let Some(ref h)=p.if_hash {hash(h)?;}
-                let mut v=if let Some(offset)=p.offset_bytes {
-                    if p.start!=1 || p.lines!=200 || p.max_bytes<4{return Err(Error::new("CONFIG_INVALID","byte and line ranges are exclusive"));}
-                    json!({"op":"read","path":p.path,"offset_bytes":offset,"max_bytes":p.max_bytes})
-                }else {json!({"op":"read","path":p.path,"start":p.start,"lines":p.lines,"max_bytes":p.max_bytes,"with_coverage":true})};
-                if let Some(h)=p.if_hash {if p.offset_bytes.is_none(){return Err(Error::new("CONFIG_INVALID","hash guard requires byte offset"));}v["if_hash"]=json!(h);}
-                let _timeout=p.timeout_ms;
-                (v,p.max_bytes)
+                read_payload(p)?
             }
             "fs.write" => {
                 let p: Write = parse(raw)?;
                 path(&p.path)?;
-                if !p.if_hash.is_empty() {
-                    hash(&p.if_hash)?;
+                if let Some(ref h) = p.if_hash
+                    && !h.is_empty()
+                {
+                    hash(h)?;
                 }
-                if p.content.len() > 8 * 1024 * 1024 {
+                if p.content.len() > IMAGE_MAX_BYTES {
                     return Err(Error::new("FILE_TOO_LARGE", "input exceeds 8 MiB"));
                 }
                 if p.mode
@@ -120,7 +116,8 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
                 {
                     return Err(Error::new("CONFIG_INVALID", "invalid octal mode"));
                 }
-                let mut value = json!({"op":"write","path":p.path,"content":crate::base64::encode(p.content.as_bytes()),"if_hash":p.if_hash,"parents":p.parents,"max_bytes":4096});
+                let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), p.create)?;
+                let mut value = json!({"op":"write","path":p.path,"content":crate::base64::encode(p.content.as_bytes()),"if_hash":expected,"parents":p.parents,"max_bytes":4096});
                 if let Some(mode) = p.mode {
                     value["file_mode"] = mode.into();
                 }
@@ -129,16 +126,18 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
             "fs.patch" => {
                 let p: Patch = parse(raw)?;
                 path(&p.path)?;
-                if p.if_hash.is_empty() || p.edits.is_empty() {
-                    return Err(Error::new(
-                        "CONFIG_INVALID",
-                        "patch requires hash and edits",
-                    ));
+                if p.edits.is_empty() {
+                    return Err(Error::new("CONFIG_INVALID", "patch requires edits"));
                 }
-                hash(&p.if_hash)?;
+                if let Some(ref h) = p.if_hash
+                    && !h.is_empty()
+                {
+                    hash(h)?;
+                }
                 super::input::validate_edits(&p.edits)?;
+                let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), false)?;
                 (
-                    json!({"op":"patch","path":p.path,"if_hash":p.if_hash,"edits":p.edits,"max_bytes":4096}),
+                    json!({"op":"patch","path":p.path,"if_hash":expected,"edits":p.edits,"max_bytes":4096}),
                     4096,
                 )
             }
@@ -149,6 +148,7 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
                 ));
             }
         };
+        let requested_path = payload["path"].as_str().ok_or_else(bad_answer)?.to_string();
         let payload =
             serde_json::to_vec(&payload).map_err(|e| Error::new("INTERNAL", e.to_string()))?;
         if payload.len() > 12 * 1024 * 1024 {
@@ -157,51 +157,36 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
                 "encoded file request exceeds 12 MiB",
             ));
         }
-        Ok((payload, budget))
+        Ok((payload, cap, requested_path))
         })().map_err(|e| e.with_recovery(crate::domain::Recovery::invalid()))?;
-        let timeout = if operation == "fs.read" {
-            parse::<Read>(raw)?
-                .timeout_ms
-                .filter(|n| *n != 0)
-                .unwrap_or(60000)
-        } else {
-            30000
-        };
-        let bytes = helper.file_call(
-            &payload,
-            Duration::from_millis(timeout),
-            super::backend::output_budget(budget),
-        )?;
-        if operation == "fs.read" {
+        let timeout = requested
+            .as_ref()
+            .and_then(|read| read.timeout_ms)
+            .filter(|n| *n != 0)
+            .unwrap_or_else(|| if operation == "fs.read" { 60000 } else { 30000 });
+        let budget = requested.as_ref().map_or_else(
+            || super::backend::output_budget(cap),
+            |read| read_budget(read, cap),
+        );
+        let bytes = helper.file_call(&payload, Duration::from_millis(timeout), budget)?;
+        if let Some(requested) = requested {
             let answer: Value = serde_json::from_slice(&bytes).map_err(|_| bad_answer())?;
             if answer.get("error").is_some() {
                 return Err(refusal(
                     serde_json::from_value(answer).map_err(|_| bad_answer())?,
                 ));
             }
-            let requested: Read = parse(raw)?;
-            if requested
-                .offset_bytes
-                .is_some_and(|n| answer["coverage"]["from"].as_u64() != Some(n))
-            {
-                return Err(bad_answer());
-            }
-            super::page::validate(
-                answer,
-                &requested.path,
-                budget,
-                requested
-                    .offset_bytes
-                    .is_none()
-                    .then_some((requested.start, requested.lines)),
-            )
+            validate_read(answer, &requested, cap)
         } else {
             let answer: super::backend::Answer<WriteResult> =
                 serde_json::from_slice(&bytes).map_err(|_| bad_answer())?;
             match answer {
-                super::backend::Answer::Done(p) => Ok(
-                    json!({"path":p.path,"sha256":p.sha256,"bytes":p.bytes,"mutation":"applied"}),
-                ),
+                super::backend::Answer::Done(p) => {
+                    super::ops::observe_write(host, &requested_path, &p);
+                    Ok(
+                        json!({"path":p.path,"sha256":p.sha256,"bytes":p.bytes,"mutation":"applied"}),
+                    )
+                }
                 super::backend::Answer::Refused(e) => Err(refusal(e)),
             }
         }
@@ -209,7 +194,12 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
     result.map_err(|mut error: Error| {
         if operation == "fs.read" {
             error.mutation = None;
-            if error.recovery.submission() != "not_submitted" {
+            if error.code == "UNSUPPORTED_MEDIA" {
+                error.recovery = crate::domain::Recovery::inspect(
+                    crate::domain::Phase::Execution,
+                    crate::domain::Submission::Confirmed,
+                );
+            } else if error.recovery.submission() != "not_submitted" {
                 error.recovery = crate::domain::Recovery::observe(
                     crate::domain::Phase::Observation,
                     if error.recovery.submission() == "confirmed" {
@@ -223,7 +213,138 @@ fn execute_simple(helper: &Helper<'_>, operation: &str, raw: &str) -> Result<Val
         error
     })
 }
-fn bad_answer() -> Error {
+
+fn read_budget(read: &Read, image_cap: usize) -> usize {
+    let text = super::backend::output_budget(read.max_bytes.unwrap_or(8192));
+    // A larger encoded reply uses the existing JSON file transport when it
+    // exceeds the RH02 frame budget.
+    let image = image_cap.div_ceil(3) * 4 + 64 * 1024;
+    match read.format.as_deref() {
+        Some("image") => image,
+        Some("auto") => image.max(text),
+        _ => text,
+    }
+}
+fn invalid_read(message: &str) -> Error {
+    Error::new("CONFIG_INVALID", message).with_recovery(crate::domain::Recovery::invalid())
+}
+
+/// Builds the one helper request for a read and returns its byte ceiling.
+fn read_payload(p: &Read) -> Result<(Value, usize), Error> {
+    let format = p.format.as_deref().unwrap_or("text");
+    if !matches!(format, "text" | "auto" | "image") {
+        return Err(invalid_read("format must be text, auto, or image"));
+    }
+    if p.start == Some(0) || p.lines == Some(0) {
+        return Err(invalid_read("read line bounds must be positive"));
+    }
+    let cap = p.max_bytes.unwrap_or(if format == "text" {
+        8192
+    } else {
+        IMAGE_DEFAULT_BYTES
+    });
+    if cap == 0 || cap > IMAGE_MAX_BYTES {
+        return Err(invalid_read("read byte bound is outside 1..=8388608"));
+    }
+    // `auto` lets the helper choose text (8 KiB) or image (2 MiB) defaults when
+    // the caller did not name a bound. Explicit bounds still travel.
+    let auto_default = format == "auto" && p.max_bytes.is_none();
+    if let Some(ref hash) = p.if_hash {
+        hash_value(hash)?;
+    }
+    if format == "image" {
+        if p.start.is_some() || p.lines.is_some() || p.offset_bytes.is_some() || p.if_hash.is_some()
+        {
+            return Err(invalid_read(
+                "image reads do not accept start, lines, offset_bytes, or if_hash",
+            ));
+        }
+        return Ok((
+            json!({"op":"read","path":&p.path,"format":"image","max_bytes":cap}),
+            cap,
+        ));
+    }
+    if let Some(offset) = p.offset_bytes {
+        if p.start.is_some() || p.lines.is_some() || cap < 4 {
+            return Err(invalid_read("byte and line ranges are exclusive"));
+        }
+        let mut value = json!({"op":"read","path":&p.path,"offset_bytes":offset});
+        if !auto_default {
+            value["max_bytes"] = json!(cap);
+        }
+        if format == "auto" {
+            // Keep the marker so an image with a byte range is refused instead
+            // of being silently treated as text.
+            value["format"] = json!("auto");
+        }
+        if let Some(ref hash) = p.if_hash {
+            value["if_hash"] = json!(hash);
+        }
+        return Ok((value, cap));
+    }
+    if p.if_hash.is_some() {
+        return Err(invalid_read("hash guard requires byte paging"));
+    }
+    let start = p.start.unwrap_or(1);
+    let lines = p.lines.unwrap_or(200);
+    let mut value = json!({"op":"read","path":&p.path,"start":start,"lines":lines,"max_bytes":cap,"with_coverage":true});
+    if auto_default && let Some(object) = value.as_object_mut() {
+        object.remove("max_bytes");
+    }
+    if format == "auto" {
+        value["format"] = json!("auto");
+        // Defaults are not a caller-requested window: omit them so an image
+        // can be returned whole instead of being refused as a mixed read.
+        if p.start.is_none()
+            && p.lines.is_none()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.remove("start");
+            object.remove("lines");
+        }
+    }
+    Ok((value, cap))
+}
+
+fn hash_value(value: &str) -> Result<(), Error> {
+    hash(value)
+}
+
+fn validate_read(answer: Value, requested: &Read, cap: usize) -> Result<Value, Error> {
+    let format = requested.format.as_deref().unwrap_or("text");
+    if answer["kind"] == "image" {
+        // Only an unmixed auto/image request may receive image bytes.
+        if format == "text"
+            || requested.start.is_some()
+            || requested.lines.is_some()
+            || requested.offset_bytes.is_some()
+        {
+            return Err(bad_answer());
+        }
+        return super::image::validate(answer, &requested.path, cap);
+    }
+    if format == "image" {
+        return Err(bad_answer());
+    }
+    if requested
+        .offset_bytes
+        .is_some_and(|n| answer["coverage"]["from"].as_u64() != Some(n))
+    {
+        return Err(bad_answer());
+    }
+    let window = requested
+        .offset_bytes
+        .is_none()
+        .then_some((requested.start.unwrap_or(1), requested.lines.unwrap_or(200)));
+    super::page::validate(
+        answer,
+        &requested.path,
+        requested.max_bytes.unwrap_or(8192),
+        window,
+    )
+}
+
+pub(super) fn bad_answer() -> Error {
     Error::new("PROTOCOL_ERROR", "invalid native file answer")
         .with_mutation(crate::domain::MutationEvidence::Unknown)
 }
@@ -266,7 +387,7 @@ impl RequestOutcome {
             }
             value
         });
-        json!({"schema_version":6,"operation":operation,"host":host,"ok":error.is_none(),"data":self.data,"error":error})
+        json!({"schema_version":7,"operation":operation,"host":host,"ok":error.is_none(),"data":self.data,"error":error})
     }
     pub fn done(data: Value) -> Self {
         Self { data, error: None }
@@ -285,14 +406,21 @@ pub fn execute_params(
     raw: &str,
     cancelled: &dyn Fn() -> bool,
     guard: Option<&crate::domain::BootId>,
+    default_excludes: Option<bool>,
 ) -> RequestOutcome {
     let helper = Helper::new(client, host)
         .with_cancellation(cancelled)
         .with_boot_guard(guard);
-    execute_with(&helper, operation, raw)
+    execute_with(&helper, host, operation, raw, default_excludes)
 }
 
-pub(crate) fn execute_with(helper: &Helper<'_>, operation: &str, raw: &str) -> RequestOutcome {
+pub(crate) fn execute_with(
+    helper: &Helper<'_>,
+    host: &str,
+    operation: &str,
+    raw: &str,
+    default_excludes: Option<bool>,
+) -> RequestOutcome {
     let mut outcome = if operation == "fs.changeset.list" {
         match crate::helper::registry::execute(helper, operation, raw) {
             Ok(data) => RequestOutcome::done(data),
@@ -301,15 +429,18 @@ pub(crate) fn execute_with(helper: &Helper<'_>, operation: &str, raw: &str) -> R
     } else if operation.starts_with("fs.changeset.") {
         super::changes::execute(helper, operation, raw)
     } else if matches!(operation, "fs.search" | "fs.find") {
-        super::collection::execute(helper, operation, raw)
+        super::collection::execute(helper, operation, raw, default_excludes)
     } else if operation == "fs.read_many" {
         super::inspect::execute(helper, raw)
     } else {
-        match execute_simple(helper, operation, raw) {
+        match execute_simple(helper, host, operation, raw) {
             Ok(data) => RequestOutcome::done(data),
             Err(e) => RequestOutcome::failed(e),
         }
     };
+    if outcome.error.is_none() && matches!(operation, "fs.read" | "fs.read_many" | "fs.search") {
+        crate::caller::observe_files(host, &outcome.data);
+    }
     if (matches!(operation, "fs.write" | "fs.patch") || operation.starts_with("fs.changeset."))
         && let Some(e) = outcome.error.as_mut()
         && e.mutation.is_none()

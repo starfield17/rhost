@@ -49,7 +49,7 @@ unrelated client settings.
 ## Discover and call tools
 
 Use the connected server's tool list; clients may add a server prefix to names.
-v6.0.0 uses schema 6 and provides state discovery, path collections, local discovery, diagnostic and session tools alongside the
+v7.0.0 uses schema 7 and provides state discovery, path collections, local discovery, diagnostic and session tools alongside the
 native helper/Run/file tools available in v5.0.0. Older clients expose a smaller
 set; use advertised tools or the corresponding CLI operation.
 
@@ -70,7 +70,7 @@ For example, `rhost_fs_read` takes:
 {"host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 ```
 
-`structuredContent` is the schema-v6 envelope. Inspect operation-specific
+`structuredContent` is the schema-v7 envelope. Inspect operation-specific
 completion and partial-result fields. A successful Run observation can contain
 a failed child exit; an error can still contain effects or useful data.
 
@@ -88,7 +88,7 @@ and streaming/pipelines belong to CLI. `session attach` remains refused.
 
 ```bash
 rhost request --from - <<'EOF'
-{"schema_version":6,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
+{"schema_version":7,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 EOF
 ```
 

@@ -15,6 +15,7 @@
 mod batch;
 mod edit;
 pub(crate) use edit::is_octal_mode;
+pub(crate) use edit::{edit_hash, observe_write};
 mod remote;
 mod sync;
 mod transfer;
@@ -134,8 +135,12 @@ pub struct WriteOptions<'a> {
     pub host: &'a str,
     pub path: &'a str,
     pub content: Vec<u8>,
-    /// Required to replace an existing file; a missing one is `HASH_REQUIRED`.
+    /// Used verbatim when supplied; otherwise resolved from the local caller
+    /// ledger, or refused with `PRECONDITION_REQUIRED` for an existing file.
     pub if_hash: Option<String>,
+    /// Permit creating a path that has never been observed. The helper still
+    /// refuses to replace an existing file without a hash.
+    pub create: bool,
     pub parents: bool,
     pub mode: Option<String>,
     pub timeout: Option<Duration>,

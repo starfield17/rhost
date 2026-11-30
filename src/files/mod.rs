@@ -2,7 +2,7 @@
 //!
 //! This is one capability. The surface (the parsed `Fs` and the names callers
 //! use) is `surface`; the grammar is `command`, the use-cases are `ops`, the
-//! local-tool and remote-helper rules are `backend`, and the schema-v6 view is
+//! local-tool and remote-helper rules are `backend`, and the schema-v7 view is
 //! `dto`.
 
 mod backend;
@@ -10,6 +10,7 @@ mod changes;
 mod collection;
 pub mod command;
 mod dto;
+mod image;
 mod input;
 mod inspect;
 mod native_cli;

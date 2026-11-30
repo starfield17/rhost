@@ -1,0 +1,366 @@
+//! Resolve optional caller state before handing an explicit request to the helper.
+use super::{Target, execute_explicit, request};
+use crate::{
+    caller::{self, HostMeta, Intent},
+    domain::Recovery,
+    remote::Error,
+};
+use serde::de::{MapAccess, Visitor};
+use serde_json::{Value, json, value::RawValue};
+use std::{collections::BTreeMap, fmt};
+
+type Fields = BTreeMap<String, Box<RawValue>>;
+const PLACEHOLDER_GENERATION: &str = "00000000000000000000000000000000";
+const PLACEHOLDER_KEY: &str = "1-0000000000000000000000000000000000000000000000000000000000000000";
+
+struct Unique;
+impl<'de> Visitor<'de> for Unique {
+    type Value = Fields;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a Run parameter object with unique fields")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
+        let mut fields = Fields::new();
+        while let Some((key, value)) = map.next_entry::<String, Box<RawValue>>()? {
+            if fields.insert(key.clone(), value).is_some() {
+                return Err(serde::de::Error::custom(format!("duplicate field {key}")));
+            }
+        }
+        Ok(fields)
+    }
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new("CONFIG_INVALID", message).with_recovery(Recovery::invalid())
+}
+
+fn get<T: serde::de::DeserializeOwned>(fields: &Fields, key: &str) -> Result<Option<T>, Error> {
+    fields
+        .get(key)
+        .map(|raw| serde_json::from_str(raw.get()).map_err(|e| invalid(e.to_string())))
+        .transpose()
+}
+
+fn set(fields: &mut Fields, key: &str, val: impl serde::Serialize) -> Result<(), Error> {
+    let raw = serde_json::value::to_raw_value(&val).map_err(|e| invalid(e.to_string()))?;
+    fields.insert(key.to_owned(), raw);
+    Ok(())
+}
+
+fn serialize(fields: &Fields) -> Result<String, Error> {
+    serde_json::to_string(fields).map_err(|e| invalid(e.to_string()))
+}
+
+struct Start {
+    tag: Option<String>,
+    key: Option<String>,
+    expiry: Option<u64>,
+    ttl: u64,
+    payload: String,
+}
+
+impl Start {
+    fn parse(target: &Target<'_>, fields: &mut Fields) -> Result<Self, Error> {
+        let tag: Option<String> = get(fields, "idempotency_tag")?;
+        let ttl = get(fields, "ttl_s")?.unwrap_or(3600);
+        if tag
+            .as_ref()
+            .is_some_and(|tag| tag.is_empty() || tag.len() > 128)
+            || !(60..=86400).contains(&ttl)
+        {
+            return Err(invalid("invalid Run tag or TTL"));
+        }
+        fields.remove("idempotency_tag");
+        fields.remove("ttl_s");
+        let key: Option<String> = get(fields, "key")?;
+        let key_expiry = key.as_deref().map(request::key).transpose()?;
+        let expiry = get::<u64>(fields, "expires_unix")?;
+        if key_expiry.zip(expiry).is_some_and(|(a, b)| a != b)
+            || expiry.is_some_and(|expiry| expiry == 0 || expiry > 999_999_999_999)
+        {
+            return Err(invalid("invalid Run expiry"));
+        }
+        for (name, default) in [
+            ("cwd", json!("~")),
+            ("environment", json!({"inherit":true,"values":{}})),
+            ("containment", json!("pgid")),
+            ("stdin_base64", json!("")),
+        ] {
+            if !fields.contains_key(name) {
+                set(fields, name, default)?;
+            }
+        }
+        set(fields, "key", key.as_deref().unwrap_or(PLACEHOLDER_KEY))?;
+        set(fields, "expires_unix", key_expiry.unwrap_or(1))?;
+        request::prepare("run.start", target.host, &serialize(fields)?)?;
+        let intent: BTreeMap<_, _> = [
+            "cwd",
+            "program",
+            "environment",
+            "deadline_ms",
+            "containment",
+            "stdin_base64",
+        ]
+        .into_iter()
+        .filter_map(|name| fields.get(name).map(|raw| (name, raw)))
+        .map(|(name, raw)| serde_json::from_str::<Value>(raw.get()).map(|v| (name, v)))
+        .collect::<Result<_, _>>()
+        .map_err(|e| invalid(e.to_string()))?;
+        let bytes = serde_json::to_vec(&intent).map_err(|e| invalid(e.to_string()))?;
+        Ok(Self {
+            tag,
+            key,
+            expiry: expiry.or(key_expiry),
+            ttl,
+            payload: caller::digest(&bytes),
+        })
+    }
+
+    fn active(&self, host: &str, meta: &HostMeta) -> Result<Option<Intent>, Error> {
+        let intent = self
+            .tag
+            .as_deref()
+            .filter(|_| self.key.is_none())
+            .and_then(|tag| caller::intent(host, tag))
+            .filter(|intent| {
+                meta.remote_now()
+                    .is_some_and(|now| now < intent.expires_unix)
+            });
+        intent.map(|intent| self.check(intent)).transpose()
+    }
+
+    fn check(&self, intent: Intent) -> Result<Intent, Error> {
+        if intent.payload_sha256 != self.payload
+            || self
+                .expiry
+                .is_some_and(|expiry| expiry != intent.expires_unix)
+        {
+            return Err(Error::new(
+                "RUN_CONFLICT",
+                "Run tag already identifies a different launch",
+            )
+            .with_recovery(Recovery::invalid()));
+        }
+        Ok(intent)
+    }
+
+    fn bind(
+        &self,
+        host: &str,
+        fields: &mut Fields,
+        generation: &str,
+        explicit: bool,
+        meta: &HostMeta,
+        active: Option<Intent>,
+    ) -> Result<bool, Error> {
+        if let Some(key) = &self.key {
+            set(fields, "key", key)?;
+            set(fields, "expires_unix", request::key(key)?)?;
+            return Ok(false);
+        }
+        let (intent, fresh) = if let Some(intent) = active {
+            (intent, false)
+        } else {
+            let now = meta
+                .remote_now()
+                .ok_or_else(|| invalid("remote clock is unavailable"))?;
+            let expiry = self.expiry.unwrap_or_else(|| now.saturating_add(self.ttl));
+            let random =
+                crate::random::hex(32).map_err(|e| Error::new("INTERNAL", e.to_string()))?;
+            let intent = Intent {
+                generation: generation.to_owned(),
+                key: format!("{expiry}-{random}"),
+                expires_unix: expiry,
+                payload_sha256: self.payload.clone(),
+                run_id: None,
+            };
+            if let Some(tag) = &self.tag {
+                let candidate = intent.key.clone();
+                let reserved = self.check(caller::reserve_intent(host, tag, now, intent))?;
+                let fresh = reserved.key == candidate;
+                (reserved, fresh)
+            } else {
+                (intent, false)
+            }
+        };
+        if !explicit {
+            set(fields, "generation", &intent.generation)?;
+        }
+        set(fields, "key", &intent.key)?;
+        set(fields, "expires_unix", intent.expires_unix)?;
+        Ok(fresh)
+    }
+}
+
+fn refresh(target: &Target<'_>, op: &str, start: bool) -> Result<HostMeta, Error> {
+    let data = execute_explicit(
+        target,
+        if start { "helper.prepare" } else { "metadata" },
+        "{}",
+    )
+    .map_err(|error| {
+        if op == "run.list"
+            && matches!(
+                error.code,
+                "STATE_UNAVAILABLE" | "HELPER_PREPARATION_FAILED"
+            )
+        {
+            Error::new("HELPER_UNREADY", error.message).with_recovery(Recovery::preparation())
+        } else {
+            error
+        }
+    })?;
+    Ok(caller::observe_host(target.host, &data))
+}
+
+fn resolve_cursors(host: &str, fields: &mut Fields) -> Result<(), Error> {
+    let id = get::<String>(fields, "run_id")?.ok_or_else(|| invalid("run_id is required"))?;
+    let cursor = caller::run_cursor(host, &id);
+    for (key, offset) in [
+        ("stdout_since", cursor.stdout_next),
+        ("stderr_since", cursor.stderr_next),
+    ] {
+        if fields
+            .get(key)
+            .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
+            .as_deref()
+            == Some("last")
+        {
+            set(fields, key, offset)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn execute(
+    target: &Target<'_>,
+    op: &str,
+    raw: &str,
+    mut action: impl FnMut(&str) -> Result<Value, Error>,
+) -> Result<Value, Error> {
+    if !op.starts_with("run.") {
+        let data = action(raw)?;
+        if matches!(op, "metadata" | "helper.prepare") {
+            caller::observe_host(target.host, &data);
+        }
+        return Ok(data);
+    }
+    use serde::de::Deserializer;
+    let mut deserializer = serde_json::Deserializer::from_str(raw);
+    let mut fields = deserializer
+        .deserialize_map(Unique)
+        .map_err(|e| invalid(e.to_string()))?;
+    deserializer.end().map_err(|e| invalid(e.to_string()))?;
+    let explicit = get::<String>(&fields, "generation")?;
+    if explicit.is_none() {
+        let cursor = if op == "run.list" {
+            get::<String>(&fields, "cursor")?
+        } else {
+            None
+        };
+        let placeholder = cursor
+            .as_deref()
+            .and_then(|cursor| cursor.split_once(':'))
+            .map_or(PLACEHOLDER_GENERATION, |(generation, _)| generation);
+        set(&mut fields, "generation", placeholder)?;
+    }
+    let start = if op == "run.start" {
+        Some(Start::parse(target, &mut fields)?)
+    } else {
+        None
+    };
+    if matches!(op, "run.watch" | "run.wait") {
+        resolve_cursors(target.host, &mut fields)?;
+    }
+    let validation = serialize(&fields)?;
+    match op {
+        "run.list" => {
+            crate::helper::registry::validate(op, &validation)?;
+        }
+        "run.watch" | "run.wait" | "run.read" | "run.search" => {
+            super::logs::validate(op, &validation)?
+        }
+        _ => {
+            request::prepare(op, target.host, &validation)?;
+        }
+    }
+    let mut meta = caller::host_meta(target.host);
+    let mut active = start
+        .as_ref()
+        .map(|state| state.active(target.host, &meta))
+        .transpose()?
+        .flatten();
+    let cached = meta.generation.as_deref();
+    let auto_prepare =
+        start.is_some() && explicit.is_none() && cached.is_none() && active.is_none();
+    let needs_clock = start.as_ref().is_some_and(|state| state.key.is_none())
+        && (meta.remote_now().is_none() || meta.elapsed().is_none_or(|elapsed| elapsed > 60));
+    if auto_prepare || explicit.is_none() && cached.is_none() && active.is_none() || needs_clock {
+        meta = refresh(target, op, auto_prepare)?;
+        active = start
+            .as_ref()
+            .map(|state| state.active(target.host, &meta))
+            .transpose()?
+            .flatten();
+    }
+    let generation = explicit
+        .as_deref()
+        .or_else(|| active.as_ref().map(|intent| intent.generation.as_str()))
+        .or(meta.generation.as_deref())
+        .ok_or_else(|| invalid("remote namespace generation is unavailable"))?;
+    let generation = generation.to_owned();
+    set(&mut fields, "generation", &generation)?;
+    let tagged = start
+        .as_ref()
+        .and_then(|state| state.tag.as_deref().filter(|_| state.key.is_none()));
+    let fresh = if let Some(start) = &start {
+        start.bind(
+            target.host,
+            &mut fields,
+            &generation,
+            explicit.is_some(),
+            &meta,
+            active,
+        )?
+    } else {
+        false
+    };
+    let mut result = action(&serialize(&fields)?);
+    if explicit.is_none()
+        && result
+            .as_ref()
+            .is_err_and(|e| e.code == "NAMESPACE_MISMATCH")
+        && matches!(
+            op,
+            "run.start"
+                | "run.poll"
+                | "run.watch"
+                | "run.wait"
+                | "run.read"
+                | "run.search"
+                | "run.list"
+        )
+    {
+        let current = refresh(target, op, op == "run.start")?;
+        // A stored tag may refer to submitted work in a prior namespace.
+        if tagged.is_none() || fresh {
+            let current = current
+                .generation
+                .ok_or_else(|| invalid("remote generation is unavailable"))?;
+            if let Some(tag) = tagged
+                && let Some(key) = get::<String>(&fields, "key")?
+            {
+                caller::rebind_intent(target.host, tag, &key, &current);
+            }
+            set(&mut fields, "generation", current)?;
+            result = action(&serialize(&fields)?);
+        }
+    }
+    if let Ok(data) = &result
+        && let Some((tag, id)) = tagged.zip(data["run"]["run_id"].as_str())
+        && let Some(key) = get::<String>(&fields, "key")?
+    {
+        caller::observe_intent(target.host, tag, &key, id);
+    }
+    result
+}

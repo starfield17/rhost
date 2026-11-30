@@ -28,6 +28,7 @@ pub(crate) fn run(
             operation,
             from,
             if_boot_id,
+            default_excludes,
         } => super::native_cli::run(
             sink,
             client,
@@ -36,6 +37,7 @@ pub(crate) fn run(
                 operation: &operation,
                 from: &from,
                 guard: if_boot_id.as_deref(),
+                default_excludes,
                 json,
             },
             stop.requested,
@@ -243,17 +245,26 @@ pub(crate) fn run(
             path,
             start,
             lines,
+            format,
             max_bytes,
             timeout_nanos,
         } => {
             let timeout_ms = (timeout_nanos.max(0) as u64).div_ceil(1_000_000);
-            let mut params =
-                serde_json::json!({"path":path,"max_bytes":max_bytes,"timeout_ms":timeout_ms});
-            if let Some(offset) = offset_bytes {
-                params["offset_bytes"] = serde_json::json!(offset);
-            } else {
-                params["start"] = serde_json::json!(start);
-                params["lines"] = serde_json::json!(lines);
+            let mut params = serde_json::json!({"path":path,"timeout_ms":timeout_ms});
+            if let Some(max_bytes) = max_bytes {
+                params["max_bytes"] = max_bytes.into();
+            }
+            if format != "text" {
+                params["format"] = serde_json::json!(format);
+            }
+            for (name, value) in [
+                ("offset_bytes", offset_bytes),
+                ("start", start),
+                ("lines", lines),
+            ] {
+                if let Some(number) = value {
+                    params[name] = number.into();
+                }
             }
             if let Some(hash) = if_hash {
                 params["if_hash"] = serde_json::json!(hash);
@@ -265,6 +276,7 @@ pub(crate) fn run(
                 &params.to_string(),
                 &|| false,
                 None,
+                None,
             );
             let status = outcome
                 .error
@@ -274,6 +286,24 @@ pub(crate) fn run(
             let value = outcome.envelope("fs.read", &host);
             if json {
                 sink.line(&value.to_string());
+            } else if value["data"]["kind"] == "image" {
+                match value["data"]["data_base64"]
+                    .as_str()
+                    .and_then(crate::base64::decode)
+                {
+                    Some(bytes) => sink.bytes(&bytes),
+                    None => crate::cli::warn("file read returned undecodable image data"),
+                }
+                crate::cli::warn(&format!(
+                    "{} image, {} bytes, sha256 {}...",
+                    value["data"]["media_type"].as_str().unwrap_or("unknown"),
+                    value["data"]["bytes"],
+                    value["data"]["sha256"]
+                        .as_str()
+                        .unwrap_or("")
+                        .get(..12)
+                        .unwrap_or("")
+                ));
             } else if let Some(content) = value["data"]["content"].as_str() {
                 sink.text(content);
                 if value["data"]["coverage"]["more"] == true {
@@ -297,6 +327,7 @@ pub(crate) fn run(
             path,
             from,
             if_hash,
+            create,
             parents,
             mode,
             timeout_nanos,
@@ -312,6 +343,7 @@ pub(crate) fn run(
                         path: &path,
                         content,
                         if_hash,
+                        create,
                         parents,
                         mode,
                         timeout: fs_timeout(timeout_nanos),

@@ -104,6 +104,7 @@ pub struct Failure {
     message: String,
     retryable: bool,
     mutation: Option<crate::domain::MutationEvidence>,
+    recovery: crate::domain::Recovery,
 }
 
 impl Failure {
@@ -120,6 +121,7 @@ impl Failure {
             message: message.into(),
             retryable: false,
             mutation: None,
+            recovery: crate::domain::Recovery::default(),
         }
     }
 
@@ -133,6 +135,7 @@ impl Failure {
             message: error.message,
             retryable: error.retryable,
             mutation: error.mutation,
+            recovery: error.recovery,
         }
     }
 
@@ -163,14 +166,18 @@ impl Failure {
     pub fn deliver(self, sink: &mut Sink, json: bool) -> u8 {
         let status = self.status();
         if json {
-            sink.envelope(&failure_with_mutation(
+            let mut envelope = failure_with_mutation(
                 self.operation,
                 &self.host,
                 self.code,
                 &self.message,
                 self.retryable,
                 self.mutation,
-            ));
+            );
+            if self.recovery.stage() != "unknown" {
+                envelope = envelope.with_recovery(self.recovery);
+            }
+            sink.envelope(&envelope);
         } else {
             warn(&format!("rhost: {}: {}", self.code, self.message));
         }

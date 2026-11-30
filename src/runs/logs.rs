@@ -59,10 +59,10 @@ struct Search {
 fn invalid(s: impl Into<String>) -> Error {
     Error::new("CONFIG_INVALID", s).with_recovery(crate::domain::Recovery::invalid())
 }
-fn parse<T: for<'a> Deserialize<'a>>(raw: &str) -> Result<T, Error> {
+pub(super) fn parse<T: for<'a> Deserialize<'a>>(raw: &str) -> Result<T, Error> {
     serde_json::from_str(raw).map_err(|e| invalid(e.to_string()))
 }
-fn identity(g: &str, k: &str) -> Result<Writer, Error> {
+pub(super) fn identity(g: &str, k: &str) -> Result<Writer, Error> {
     super::request::generation(g)?;
     super::request::key(k)?;
     let mut b = Writer::default();
@@ -70,22 +70,7 @@ fn identity(g: &str, k: &str) -> Result<Writer, Error> {
     b.text(k)?;
     Ok(b)
 }
-pub(super) fn execute(
-    client: &Client,
-    host: &str,
-    op: &str,
-    raw: &str,
-    cancelled: &dyn Fn() -> bool,
-    guard: Option<&crate::domain::BootId>,
-    pool: Option<&crate::helper::mux::Pool>,
-) -> Result<Value, Error> {
-    let helper = Helper::new(client, host)
-        .with_cancellation(cancelled)
-        .with_boot_guard(guard);
-    if op == "run.watch" {
-        let p: super::follow::Watch = parse(raw)?;
-        return p.execute(&helper, pool, identity(&p.generation, &p.run_id)?);
-    }
+fn prepare(op: &str, raw: &str) -> Result<(Read, Option<Search>, Writer), Error> {
     let (p, search) = if op == "run.search" {
         let s: Search = parse(raw)?;
         if s.pattern.len() > s.max_bytes as usize
@@ -131,6 +116,36 @@ pub(super) fn execute(
     b.long(p.tail.unwrap_or(u64::from(p.max_bytes)));
     b.long(p.until.unwrap_or(0));
     b.int(p.max_bytes);
+    Ok((p, search, b))
+}
+
+pub(super) fn validate(op: &str, raw: &str) -> Result<(), Error> {
+    match op {
+        "run.watch" => parse::<super::follow::Watch>(raw)?.validate(),
+        "run.wait" => super::wait::validate(raw),
+        _ => prepare(op, raw).map(|_| ()),
+    }
+}
+
+pub(super) fn execute(
+    client: &Client,
+    host: &str,
+    op: &str,
+    raw: &str,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
+    pool: Option<&crate::helper::mux::Pool>,
+) -> Result<Value, Error> {
+    let helper = Helper::new(client, host)
+        .with_cancellation(cancelled)
+        .with_boot_guard(guard);
+    if op == "run.watch" {
+        let p: super::follow::Watch = parse(raw)?;
+        let data = p.execute(&helper, pool, identity(&p.generation, &p.run_id)?, None)?;
+        super::wait::observe(host, &p.run_id, &data);
+        return Ok(data);
+    }
+    let (p, search, b) = prepare(op, raw)?;
     let reply = helper.mux(pool, 10, b, 0, |_, _| {
         Err(crate::helper::codec::protocol("unexpected Run read event"))
     })?;

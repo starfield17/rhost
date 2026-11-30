@@ -236,3 +236,60 @@ fn a_read_needs_consistent_cursors_and_decodes_its_page() {
         Some(HelperFailure::NoSession)
     );
 }
+
+#[test]
+fn a_screen_snapshot_carries_dimensions_and_its_truncation_state() {
+    let ok = format!(
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=1\n{}\n",
+        base64::encode(b"$ echo hi\nhi\n")
+    );
+    let screen = parse_screen(&ok).unwrap_or_else(|failure| panic!("{failure:?}"));
+    assert_eq!((screen.rows, screen.cols), (24, 80));
+    assert!(screen.truncated);
+    assert_eq!(screen.data, b"$ echo hi\nhi\n");
+    for broken in [
+        // Missing dimensions or flag, a zero dimension, a non-canonical
+        // dimension, a non-boolean flag, a duplicate, an unknown field, a
+        // missing identity and undecodable content.
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_TRUNCATED=0\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_COLS=80\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=+24\nRHOST_COLS=80\nRHOST_TRUNCATED=0\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=024\nRHOST_COLS=80\nRHOST_TRUNCATED=0\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=2\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=0\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=0\nRHOST_WHAT=1\n\n",
+        "RHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=0\n\n",
+        "RHOST_ID=s_ab\nRHOST_ROWS=24\nRHOST_COLS=80\nRHOST_TRUNCATED=0\n***\n",
+    ] {
+        assert_eq!(
+            parse_screen(broken).err(),
+            Some(HelperFailure::Protocol),
+            "{broken}"
+        );
+    }
+    assert_eq!(
+        parse_screen("RHOST_ERR=noflock\n").err(),
+        Some(HelperFailure::NoFlock)
+    );
+}
+
+#[test]
+fn a_resolution_needs_exactly_one_identity() {
+    assert_eq!(parse_resolve("RHOST_ID=s_ab\n").unwrap_or_default(), "s_ab");
+    for broken in [
+        "noise\n",
+        "RHOST_ID=\n",
+        "RHOST_ID=s_ab\nRHOST_ID=s_cd\n",
+        "RHOST_ID=s_ab\nnoise\n",
+    ] {
+        assert_eq!(
+            parse_resolve(broken).err(),
+            Some(HelperFailure::Protocol),
+            "{broken}"
+        );
+    }
+    assert_eq!(
+        parse_resolve("RHOST_ERR=nosession\n").err(),
+        Some(HelperFailure::NoSession)
+    );
+}

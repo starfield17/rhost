@@ -1,4 +1,5 @@
 //! Recoverable Runs and structured requests; no durable local registry.
+mod assist;
 pub mod command;
 mod dto;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod logs;
 mod request;
 #[cfg(test)]
 mod request_tests;
+mod wait;
 use crate::helper::Helper;
 use crate::remote::Error;
 use crate::transport::Client;
@@ -23,6 +25,34 @@ pub(crate) fn execute_params(
     boot_guard: Option<&crate::domain::BootId>,
     pool: Option<&crate::helper::mux::Pool>,
 ) -> Result<Value, Error> {
+    let target = Target {
+        client,
+        host,
+        cancelled,
+        boot_guard,
+        pool,
+    };
+    assist::execute(&target, operation, params, |resolved| {
+        execute_explicit(&target, operation, resolved)
+    })
+}
+
+pub(crate) struct Target<'a> {
+    pub client: &'a Client,
+    pub host: &'a str,
+    pub cancelled: &'a dyn Fn() -> bool,
+    pub boot_guard: Option<&'a crate::domain::BootId>,
+    pub pool: Option<&'a crate::helper::mux::Pool>,
+}
+
+fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Result<Value, Error> {
+    let Target {
+        client,
+        host,
+        cancelled,
+        boot_guard,
+        pool,
+    } = *target;
     if matches!(operation, "run.watch" | "run.read" | "run.search") {
         return logs::execute(client, host, operation, params, cancelled, boot_guard, pool)
             .map_err(|mut e| {
@@ -99,3 +129,5 @@ pub(crate) fn execute_params(
     )?;
     Ok(data)
 }
+
+pub(crate) use wait::{Stream, execute as wait};

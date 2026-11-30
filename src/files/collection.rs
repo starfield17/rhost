@@ -7,6 +7,22 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// Directory names safe to skip in almost every workspace scan. They are
+/// merged with caller-provided exclusions unless `default_excludes` is false.
+const DEFAULT_EXCLUDE_DIRS: [&str; 10] = [
+    ".git",
+    "node_modules",
+    "target",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
+];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
@@ -23,6 +39,8 @@ struct Search {
     cursor: Option<String>,
     #[serde(default)]
     exclude_dirs: Vec<String>,
+    #[serde(default = "default_excludes")]
+    default_excludes: bool,
     #[serde(default = "ttl")]
     collection_ttl_seconds: u64,
     #[serde(default = "results")]
@@ -34,6 +52,9 @@ struct Search {
 }
 fn glob() -> String {
     "*".into()
+}
+fn default_excludes() -> bool {
+    true
 }
 fn ttl() -> u64 {
     600
@@ -198,10 +219,20 @@ fn check<T>(r: &Page<T>, p: &Search) -> Result<(), Error> {
     }
     Ok(())
 }
-pub(super) fn execute(helper: &Helper<'_>, operation: &str, raw: &str) -> RequestOutcome {
+pub(super) fn execute(
+    helper: &Helper<'_>,
+    operation: &str,
+    raw: &str,
+    override_excludes: Option<bool>,
+) -> RequestOutcome {
     let result = (|| {
         let original: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
-        let p: Search = serde_json::from_str(raw).map_err(|_| invalid())?;
+        let mut p: Search = serde_json::from_str(raw).map_err(|_| invalid())?;
+        // A trusted CLI switch overrides the document; the document itself is
+        // still parsed with duplicate-field rejection intact.
+        if let Some(value) = override_excludes {
+            p.default_excludes = value;
+        }
         let find = operation == "fs.find";
         if find
             && ["pattern", "max_matches", "match_offset", "if_hash"]
@@ -242,7 +273,15 @@ pub(super) fn execute(helper: &Helper<'_>, operation: &str, raw: &str) -> Reques
         if let Some(ref c) = p.cursor {
             cursor(c)?;
         }
-        let mut q = json!({"op":if find {"find"}else{"search"},"root":p.root,"glob":p.glob,"exclude_dirs":p.exclude_dirs,"collection_ttl_seconds":p.collection_ttl_seconds,"max_results":p.max_results,"max_bytes":p.max_bytes});
+        let mut excludes = p.exclude_dirs.clone();
+        if p.default_excludes {
+            for name in DEFAULT_EXCLUDE_DIRS {
+                if !excludes.iter().any(|entry| entry == name) {
+                    excludes.push(name.to_string());
+                }
+            }
+        }
+        let mut q = json!({"op":if find {"find"}else{"search"},"root":p.root,"glob":p.glob,"exclude_dirs":excludes,"collection_ttl_seconds":p.collection_ttl_seconds,"max_results":p.max_results,"max_bytes":p.max_bytes});
         if !find {
             q["max_matches"] = p.max_matches.into();
         }

@@ -56,6 +56,11 @@ static FS_READ_FLAGS: &[FlagSpec] = &[
         "raw byte offset; exclusive with line range",
     ),
     FlagSpec::value(
+        "format",
+        false,
+        "text (default), auto, or image; image returns base64 bytes",
+    ),
+    FlagSpec::value(
         "if-hash",
         false,
         "expected whole-file hash for byte continuation",
@@ -91,6 +96,10 @@ static FS_WRITE_FLAGS: &[FlagSpec] = &[
         false,
         "refuse unless the current SHA-256 matches",
     ),
+    FlagSpec::long(
+        "create",
+        "create this path; without it a write needs --if-hash or an observed file",
+    ),
     FlagSpec::value(
         "mode",
         false,
@@ -122,6 +131,17 @@ static FS_NATIVE_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("from", false, "typed JSON parameter file, or - for stdin"),
     FlagSpec::value("if-boot-id", false, "require the observed boot identity"),
 ];
+/// `fs.find` and `fs.search` additionally accept the default-exclude switch;
+/// the other typed leaves do not.
+static FS_INSPECT_FLAGS: &[FlagSpec] = &[
+    JSON,
+    FlagSpec::value("from", false, "typed JSON parameter file, or - for stdin"),
+    FlagSpec::value("if-boot-id", false, "require the observed boot identity"),
+    FlagSpec::long(
+        "no-default-excludes",
+        "do not merge .git, node_modules, target and similar directory names",
+    ),
+];
 static FS_ANY_FLAGS: &[FlagSpec] = &[
     JSON,
     FlagSpec::value("timeout", false, ""),
@@ -131,6 +151,7 @@ static FS_ANY_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("lines", false, ""),
     FlagSpec::value("from", false, ""),
     FlagSpec::value("if-hash", false, ""),
+    FlagSpec::value("format", false, ""),
     FlagSpec::value("mode", false, ""),
     FlagSpec::value("patch", false, ""),
     FlagSpec::value("manifest", false, ""),
@@ -140,6 +161,8 @@ static FS_ANY_FLAGS: &[FlagSpec] = &[
     FlagSpec::long("parents", ""),
     FlagSpec::long("delete", ""),
     FlagSpec::long("dry-run", ""),
+    FlagSpec::long("create", ""),
+    FlagSpec::long("no-default-excludes", ""),
 ];
 
 /// Defaults for `fs` timeouts: a copy's duration belongs to the size of the
@@ -222,11 +245,19 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
             {
                 return ParsedCommand::usage(Scope::Fs, "invalid boot identity");
             }
+            let default_excludes = parsed.bool_flag("no-default-excludes").then_some(false);
+            if default_excludes.is_some() && !matches!(leaf.as_str(), "search" | "find") {
+                return ParsedCommand::usage(
+                    Scope::Fs,
+                    "--no-default-excludes applies to fs find and fs search".to_string(),
+                );
+            }
             ParsedCommand::Run(Fs::Native {
                 host: operands[count - 1].clone(),
                 operation,
                 from: flag_or("from").unwrap_or_else(|| "-".into()),
                 if_boot_id: guard,
+                default_excludes,
             })
         }
 
@@ -308,20 +339,28 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
             if let Err(message) = exact(2, "<host> <path>") {
                 return ParsedCommand::usage(Scope::Root, message);
             }
-            let number = |name: &str, default: u64| -> Result<u64, String> {
+            let number = |name: &str| -> Result<Option<u64>, String> {
                 match parsed.value(name) {
-                    None => Ok(default),
+                    None => Ok(None),
                     Some(raw) => raw
                         .parse::<u64>()
                         .ok()
                         .filter(|value| *value >= 1)
+                        .map(Some)
                         .ok_or_else(|| format!("--{name} must be a positive integer")),
                 }
             };
+            let format = flag_or("format").unwrap_or_else(|| "text".to_string());
+            if !matches!(format.as_str(), "text" | "auto" | "image") {
+                return ParsedCommand::usage(
+                    Scope::Fs,
+                    "--format must be text, auto, or image".to_string(),
+                );
+            }
             let max_bytes = match parsed.value("max-bytes") {
-                None => 8192,
+                None => None,
                 Some(raw) => match raw.parse::<usize>() {
-                    Ok(value) if (1..=super::ops::MAX_HELPER_BYTES).contains(&value) => value,
+                    Ok(value) if (1..=super::ops::MAX_HELPER_BYTES).contains(&value) => Some(value),
                     _ => {
                         return ParsedCommand::usage(
                             Scope::Root,
@@ -333,11 +372,11 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
                     }
                 },
             };
-            let start = match number("start", 1) {
+            let start = match number("start") {
                 Ok(value) => value,
                 Err(message) => return ParsedCommand::usage(Scope::Root, message),
             };
-            let lines = match number("lines", 200) {
+            let lines = match number("lines") {
                 Ok(value) => value,
                 Err(message) => return ParsedCommand::usage(Scope::Root, message),
             };
@@ -348,9 +387,7 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
                 },
                 None => None,
             };
-            if offset_bytes.is_some()
-                && (parsed.value("start").is_some() || parsed.value("lines").is_some())
-            {
+            if offset_bytes.is_some() && (start.is_some() || lines.is_some()) {
                 return ParsedCommand::usage(Scope::Fs, "byte and line ranges are exclusive");
             }
             ParsedCommand::Run(Fs::Read {
@@ -360,6 +397,7 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
                 path: operands[1].clone(),
                 start,
                 lines,
+                format,
                 max_bytes,
                 timeout_nanos: match timeout(HELPER_TIMEOUT_NANOS) {
                     Ok(nanos) => nanos,
@@ -376,6 +414,7 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
                 path: operands[1].clone(),
                 from: flag_or("from").unwrap_or_else(|| "-".to_string()),
                 if_hash: flag_or("if-hash"),
+                create: parsed.bool_flag("create"),
                 parents: parsed.bool_flag("parents"),
                 mode: flag_or("mode"),
                 timeout_nanos: match timeout(HELPER_TIMEOUT_NANOS) {
@@ -409,7 +448,8 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Fs> {
 /// The flags each leaf accepts, so its `--help` page and its parse read one table.
 pub fn leaf_flags(leaf: &str) -> &'static [FlagSpec] {
     match leaf {
-        "changeset" | "search" | "find" | "read-many" => FS_NATIVE_FLAGS,
+        "search" | "find" => FS_INSPECT_FLAGS,
+        "changeset" | "read-many" => FS_NATIVE_FLAGS,
         "put" => FS_PUT_FLAGS,
         "get" => FS_GET_FLAGS,
         "sync" | "mirror" => FS_SYNC_FLAGS,

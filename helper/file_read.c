@@ -3,6 +3,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+/* Image reads are whole-file base64 documents. The dedicated JSON file path
+ * carries an exact 8 MiB raw image (about 11.2 MiB encoded) plus metadata. */
+#define F_IMAGE_DEFAULT (2u*1024u*1024u)
+static const char b64_table[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static char *b64_encode(const unsigned char *src,size_t size,size_t *out){
+    if(size>(SIZE_MAX-2)/4u*3u)return NULL;
+    size_t length=((size+2)/3u)*4u,at=0,pos=0;char *text=malloc(length+1);
+    if(!text)return NULL;
+    while(at+3<=size){
+        unsigned value=((unsigned)src[at]<<16)|((unsigned)src[at+1]<<8)|src[at+2];
+        text[pos++]=b64_table[(value>>18)&63u];text[pos++]=b64_table[(value>>12)&63u];
+        text[pos++]=b64_table[(value>>6)&63u];text[pos++]=b64_table[value&63u];at+=3;
+    }
+    if(at<size){
+        unsigned value=(unsigned)src[at]<<16;text[pos++]=b64_table[(value>>18)&63u];
+        if(at+1<size){value|=(unsigned)src[at+1]<<8;text[pos++]=b64_table[(value>>12)&63u];text[pos++]=b64_table[(value>>6)&63u];text[pos++]='=';}
+        else{text[pos++]=b64_table[(value>>12)&63u];text[pos++]='=';text[pos++]='=';}
+    }
+    text[pos]=0;*out=pos;return text;
+}
+static const char *image_media_type(const unsigned char *bytes,size_t size){
+    static const unsigned char png[8]={0x89,'P','N','G','\r','\n',0x1a,'\n'};
+    if(size>=8 && !memcmp(bytes,png,8))return "image/png";
+    if(size>=3 && bytes[0]==0xff && bytes[1]==0xd8 && bytes[2]==0xff)return "image/jpeg";
+    if(size>=6 && (!memcmp(bytes,"GIF87a",6) || !memcmp(bytes,"GIF89a",6)))return "image/gif";
+    if(size>=12 && !memcmp(bytes,"RIFF",4) && !memcmp(bytes+8,"WEBP",4))return "image/webp";
+    return NULL;
+}
 int f_hash_fd(int fd,char hash[65],uint64_t *lines,f_error *e){
     if(lseek(fd,0,SEEK_SET)<0){f_os_error(e,0);return 0;}
     rh_hash h;rh_hash_init(&h);unsigned char buffer[65536],last=0;uint64_t count=0,total=0;
@@ -66,11 +94,69 @@ static j_value *byte_page(const j_value *q,const char *path,f_error *e){
         j_free(result);result=NULL;f_fail(e,"INTERNAL","allocation failed");}
  done:free(bytes);j_free(coverage);close(fd);return result;
 }
+/* A whole-file image answer: identity-pinned bytes, standard base64, no paging. */
+static j_value *image_bytes(const j_value *q,const char *path,int fd,const struct stat *before,const char *media,f_error *e){
+    if(j_get(q,"start") || j_get(q,"lines") || j_get(q,"offset_bytes") || j_get(q,"if_hash"))
+        return f_fail(e,"CONFIG_INVALID","image reads do not accept start, lines, offset_bytes, or if_hash");
+    uint64_t cap;
+    if(!f_number(q,"max_bytes",F_IMAGE_DEFAULT,&cap) || !cap || cap>F_EDIT_LIMIT)
+        return f_fail(e,"CONFIG_INVALID","invalid image read bounds");
+    if(before->st_size<0)return f_fail(e,"INTERNAL","cannot observe image size");
+    uint64_t size=(uint64_t)before->st_size;
+    if(size>cap)return f_fail(e,"FILE_TOO_LARGE","image exceeds the bounded read budget");
+    unsigned char *raw=malloc(size?(size_t)size:1);if(!raw)return f_fail(e,"INTERNAL","allocation failed");
+    size_t used=0;
+    while(used<(size_t)size){ssize_t n=pread(fd,raw+used,(size_t)size-used,(off_t)used);
+        if(n<0 && errno==EINTR)continue;if(n<=0){free(raw);return f_fail(e,"FILE_CONFLICT","image changed while reading");}used+=(size_t)n;}
+    struct stat after;if(fstat(fd,&after)<0){free(raw);return f_os_error(e,0);}
+    if(!f_identity(before,&after)){free(raw);return f_fail(e,"FILE_CONFLICT","image changed while reading");}
+    unsigned char digest[32];char hash[65];rh_sha256(raw,(size_t)size,digest);rh_hex(digest,32,hash);
+    size_t encoded=0;char *text=b64_encode(raw,(size_t)size,&encoded);free(raw);
+    if(!text)return f_fail(e,"INTERNAL","allocation failed");
+    const char *requested=j_string(j_get(q,"path"));if(!requested)requested=path;
+    j_value *result=j_new(J_OBJECT);
+    if(!result || !j_text(result,"path",path,strlen(path)) || !j_text(result,"requested_path",requested,strlen(requested)) ||
+       !j_text(result,"sha256",hash,64) || !j_text(result,"kind","image",5) || !j_text(result,"media_type",media,strlen(media)) ||
+       !j_text(result,"encoding","base64",6) || !j_text(result,"data_base64",text,encoded) || !j_integer(result,"bytes",size)){
+        j_free(result);result=NULL;f_fail(e,"INTERNAL","allocation failed");
+    }
+    free(text);return result;
+}
+/* Opens once, sniffs the magic, and either reads the image or reports that the
+ * bytes are ordinary text (forcing an image read refuses instead). */
+static j_value *try_image(const j_value *q,const char *path,int force,int *matched,f_error *e){
+    *matched=0;
+    if(!f_context(e))return NULL;
+    char *name=NULL;int dir=f_parent(path,0,&name,e);if(dir<0)return NULL;
+    int fd=f_open(dir,name,0,e);close(dir);free(name);if(fd<0)return NULL;
+    struct stat before;unsigned char magic[12];ssize_t got=0;
+    if(fstat(fd,&before)<0){f_os_error(e,0);close(fd);return NULL;}
+    while(got<12){ssize_t n=pread(fd,magic+got,(size_t)(12-got),got);if(n<0 && errno==EINTR)continue;
+        if(n<0){f_os_error(e,0);close(fd);return NULL;}if(!n)break;got+=n;}
+    const char *media=image_media_type(magic,(size_t)got);
+    if(!media){if(force)f_fail(e,"UNSUPPORTED_MEDIA","file bytes are not a supported image");close(fd);return NULL;}
+    *matched=1;
+    j_value *result=image_bytes(q,path,fd,&before,media,e);close(fd);return result;
+}
 j_value *f_read(const j_value *q,const char *path,f_error *e){
+    const j_value *format=j_get(q,"format");int mode=0;
+    if(format){
+        const char *name=format->type==J_TEXT?j_string(format):NULL;
+        if(!name)return f_fail(e,"CONFIG_INVALID","format must be text, auto, or image");
+        if(!strcmp(name,"text"))mode=0;else if(!strcmp(name,"auto"))mode=1;else if(!strcmp(name,"image"))mode=2;
+        else return f_fail(e,"CONFIG_INVALID","format must be text, auto, or image");
+    }
+    if(mode==2 && (j_get(q,"start") || j_get(q,"lines") || j_get(q,"offset_bytes") || j_get(q,"if_hash")))
+        return f_fail(e,"CONFIG_INVALID","image reads do not accept start, lines, offset_bytes, or if_hash");
+    if(mode!=0){
+        int matched=0;j_value *image=try_image(q,path,mode==2,&matched,e);
+        if(matched)return image;
+        if(!image && e->code)return NULL;
+    }
     if(j_get(q,"offset_bytes"))return byte_page(q,path,e);
     if(j_get(q,"if_hash"))return f_fail(e,"CONFIG_INVALID","hash guard requires byte paging");
     uint64_t start,count,cap;
-    if(!f_number(q,"start",1,&start) || !f_number(q,"lines",200,&count) || !start || !count || !f_number(q,"max_bytes",0,&cap) || !cap || cap>F_EDIT_LIMIT)return f_fail(e,"CONFIG_INVALID","invalid read bounds");
+    if(!f_number(q,"start",1,&start) || !f_number(q,"lines",200,&count) || !start || !count || !f_number(q,"max_bytes",mode==1?8192:0,&cap) || !cap || cap>F_EDIT_LIMIT)return f_fail(e,"CONFIG_INVALID","invalid read bounds");
     if(!f_context(e))return NULL;
     char *name=NULL;int dir=f_parent(path,0,&name,e);if(dir<0)return NULL;
     int fd=f_open(dir,name,0,e);close(dir);free(name);if(fd<0)return NULL;

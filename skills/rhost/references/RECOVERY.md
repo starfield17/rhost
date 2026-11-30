@@ -4,9 +4,10 @@ Read `ok`, `error.code`, `error.retryable`, and the operation's `data`. English
 messages are diagnostics, not a branching interface. Missing evidence remains
 unknown rather than being converted into success or safe retry permission.
 
-Schema 6 supplies `error.recovery`: stage (validation/preparation/submission/
-observation/operation/unknown), submission (not_submitted/may_have_submitted/
-confirmed), and action. Confirmed submission does not mean successful completion.
+Schema 7 supplies `error.recovery`: stage (validation/preparation/submission/
+execution/observation/operation/policy/unknown),
+submission (not_submitted/may_have_submitted/confirmed), and action. Confirmed
+submission does not mean successful completion.
 `retry_request` applies to known non-submission; `retry_observation` repeats a read;
 `retry_same_request` requires the unchanged retained Run/changeset identity and
 intent. `inspect_state` grants no replay permission. Private helper preparation
@@ -46,6 +47,25 @@ disagree, so a new code cannot ship undocumented.
   nothing about the remote side. Keep the `error.message`, check the remote state
   for the operation before resubmitting, and report it rather than editing the
   output by hand.
+
+## Local refusals before dispatch
+
+- `PRECONDITION_REQUIRED` means a mutating file request omitted `if_hash` and
+  the local caller ledger has no observed SHA-256 for that host and path. It is
+  not retryable, `error.recovery.stage` is `validation`, and nothing was
+  submitted. Read the file first, or pass the explicit `--if-hash` from a fresh
+  read, before repeating the mutation. The local ledger is not remote state;
+  deleting it must never be used to bypass the check.
+- `UNSUPPORTED_MEDIA` means `fs read --format image` found bytes that are not a
+  recognized PNG, JPEG, GIF, or WebP image. It is not retryable; inspect the
+  path and choose `--format text` or `--format auto` instead of forcing image
+  mode. A magic match proves only the container type, not that the image is
+  intact or safe to render.
+- `POLICY_DENIED` means a local `policy.toml` rule refused the operation before
+  SSH dispatch. `error.recovery.stage` is `policy`, `submission` is
+  `not_submitted`, and it is not retryable. Inspect the policy and correct the
+  request or the policy deliberately; do not work around it with a direct shell
+  fallback.
 
 ## Execution and transport
 
@@ -182,8 +202,19 @@ snapshot so the next call re-authenticates cleanly.
 - `HELPER_INCOMPATIBLE` and `HELPER_PREPARATION_FAILED`: inspect identity and
   [preparation policy](NATIVE.md#preparation-policies). Preparation refusal does
   not launch a Run; do not silently bypass a deliberate cache/build policy.
+- `HELPER_UNREADY` means the helper namespace or metadata needed to resolve an
+  omitted generation was unavailable, so the requested Run observation did not
+  happen. It does not prove that no Runs exist. Establish helper readiness
+  (for example with `helper.prepare`) or pass the explicit generation, then
+  inspect the actual Run state; do not prune or recreate work to clear it.
 - `IDEMPOTENCY_CONFLICT`: the key already binds another immutable payload.
   Inspect that Run or changeset; changing the key is a new operation.
+- `RUN_CONFLICT` means a local `idempotency_tag` was reused for a different
+  launch intent before its stored intent expired. It is the caller-side
+  counterpart of `IDEMPOTENCY_CONFLICT`: the client refused before SSH, so
+  neither payload was submitted and any previously stored Run is unchanged.
+  Use a new tag for the changed intent, or replay the exact original payload;
+  do not edit the stored intent to make the tag fit.
 - `NAMESPACE_MISMATCH`, `REQUEST_EXPIRED` and `STATE_UNAVAILABLE`: preserve the
   observed generation/key and inspect state. Replacement namespaces invalidate
   previous deduplication assumptions. After expiry, poll an existing Run.

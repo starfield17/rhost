@@ -13,7 +13,56 @@ use super::{HELPER_TIMEOUT, MAX_HELPER_BYTES, Read, ReadOptions, Write, WriteOpt
 use crate::remote::Error;
 use crate::remote::exec;
 use crate::transport::Client;
+use serde_json::json;
 use std::time::Duration;
+
+/// Resolves the hash a mutation is guarded by without ever guessing one.
+///
+/// An explicit hash is used verbatim. Without one, a new file (`create`) is
+/// allowed, while replacing or patching an existing file uses the hash this
+/// client observed for it. No observation means the edit fails closed before
+/// SSH rather than becoming an unguarded blind write.
+pub(crate) fn edit_hash(
+    host: &str,
+    path: &str,
+    supplied: Option<&str>,
+    create: bool,
+) -> Result<String, Error> {
+    if let Some(hash) = supplied {
+        // An explicitly supplied hash is never treated as "absent": an empty or
+        // malformed value is a request error, not a reason to guess.
+        crate::domain::Sha256::new(hash.to_string()).map_err(|error| {
+            Error::new("CONFIG_INVALID", error.to_string())
+                .with_recovery(crate::domain::Recovery::invalid())
+        })?;
+        return Ok(hash.to_string());
+    }
+    if create {
+        return Ok(String::new());
+    }
+    crate::caller::file_hash(host, path).ok_or_else(|| precondition_required(path))
+}
+
+/// The refusal a caller can fix locally by reading the file first.
+pub(crate) fn precondition_required(path: &str) -> Error {
+    Error::new(
+        "PRECONDITION_REQUIRED",
+        format!("no observed SHA-256 for {path}; read the file first or create it explicitly"),
+    )
+    .with_recovery(crate::domain::Recovery::invalid())
+}
+
+/// Records both the resolved target and the spelling the caller used.
+pub(crate) fn observe_write(host: &str, requested: &str, result: &WriteResult) {
+    crate::caller::observe_files(
+        host,
+        &json!({
+            "path": result.path,
+            "requested_path": requested,
+            "sha256": result.sha256,
+        }),
+    );
+}
 
 /// A bounded page of a remote text file, plus the hash of the whole file.
 pub fn read(client: &Client, options: &ReadOptions<'_>) -> Result<Read, Error> {
@@ -77,13 +126,19 @@ pub fn write(client: &Client, options: &WriteOptions<'_>) -> Result<Write, Error
             "--mode must be an octal permission such as 0644",
         ));
     }
+    let expected = edit_hash(
+        options.host,
+        options.path,
+        options.if_hash.as_deref(),
+        options.create,
+    )?;
     let answer: WriteResult = helper(
         client,
         options.host,
         &Request::Write {
             path: options.path,
             content: crate::base64::encode(&options.content),
-            if_hash: options.if_hash.as_deref().unwrap_or(""),
+            if_hash: &expected,
             parents: options.parents,
             file_mode: options.mode.as_deref(),
             max_bytes: DEFAULT_HELPER_BYTES,
@@ -91,6 +146,7 @@ pub fn write(client: &Client, options: &WriteOptions<'_>) -> Result<Write, Error
         options.timeout.unwrap_or(HELPER_TIMEOUT),
         exec::DEFAULT_JSON_CAPTURE,
     )?;
+    observe_write(options.host, options.path, &answer);
     Ok(Write {
         path: answer.path,
         sha256: answer.sha256,
@@ -111,15 +167,7 @@ pub fn patch(
     if edits.is_empty() {
         return Err(Error::new("CONFIG_INVALID", "patch document has no edits"));
     }
-    let expected = match if_hash {
-        Some(hash) if !hash.is_empty() => hash,
-        _ => {
-            return Err(Error::new(
-                "CONFIG_INVALID",
-                "patch document has no sha256: read the file first and carry its hash",
-            ));
-        }
-    };
+    let expected = edit_hash(host, path, if_hash.as_deref(), false)?;
     let answer: WriteResult = helper(
         client,
         host,
@@ -132,6 +180,7 @@ pub fn patch(
         timeout.unwrap_or(HELPER_TIMEOUT),
         max_bytes,
     )?;
+    observe_write(host, path, &answer);
     Ok(Write {
         path: answer.path,
         sha256: answer.sha256,

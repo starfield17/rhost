@@ -78,6 +78,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
             until,
             host,
             session,
+            mode,
             offset,
             max_bytes,
             timeout_nanos,
@@ -86,6 +87,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
             Request::Read {
                 until,
                 session,
+                mode,
                 offset,
                 max_bytes,
                 timeout: budget(timeout_nanos),
@@ -176,7 +178,7 @@ fn human(sink: &mut Sink, outcome: &Outcome) {
             ),
         },
         Outcome::Sent => sink.line("sent"),
-        Outcome::Read(value) => render::session_output(sink, &value.content, false),
+        Outcome::Read(value) => render::session_output(sink, value.content(), value.truncated()),
         Outcome::Recovered(value) => match &value.failure {
             Some(error) => warn(&format!("rhost: {}: {}", error.code, error.message)),
             None => sink.line("session is responsive"),

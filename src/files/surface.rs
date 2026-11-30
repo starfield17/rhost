@@ -9,6 +9,9 @@ pub enum Fs {
         operation: String,
         from: String,
         if_boot_id: Option<String>,
+        /// `fs.find`/`fs.search` merge the built-in directory policy unless
+        /// `--no-default-excludes` turned it off.
+        default_excludes: Option<bool>,
     },
     Put {
         host: String,
@@ -50,9 +53,13 @@ pub enum Fs {
         if_hash: Option<String>,
         host: String,
         path: String,
-        start: u64,
-        lines: u64,
-        max_bytes: usize,
+        /// Supplied only when the caller named a line window; image and auto
+        /// reads must not invent one.
+        start: Option<u64>,
+        lines: Option<u64>,
+        /// `text` (default), `auto`, or `image`.
+        format: String,
+        max_bytes: Option<usize>,
         timeout_nanos: i64,
     },
     Write {
@@ -61,6 +68,7 @@ pub enum Fs {
         /// `-` means stdin, read before anything is sent.
         from: String,
         if_hash: Option<String>,
+        create: bool,
         parents: bool,
         mode: Option<String>,
         timeout_nanos: i64,
