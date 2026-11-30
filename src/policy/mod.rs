@@ -141,7 +141,7 @@ impl Rule {
         let path = normalize(path);
         let matches = |prefix: &String| {
             let prefix = normalize(prefix);
-            path.starts_with(&prefix) && !path.get(prefix.len()).is_some_and(|part| *part == "..")
+            path.starts_with(&prefix) && path.get(prefix.len()).is_none_or(|part| *part != "..")
         };
         if self.deny_paths.iter().any(matches)
             || self
