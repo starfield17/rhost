@@ -5,21 +5,24 @@ use super::support::{Live, boolean, number, poll, text, wait_bounded};
 #[test]
 fn mcp_discovery_and_diagnosis_observe_the_same_real_connection() -> Result<(), String> {
     let live = Live::new("mcp-diagnosis")?;
-    let mut m = crate::mcp_client::Mcp::open(live.command(&["mcp"]))?;
-    let version = m.call("version", None, serde_json::json!({}))?;
+    let mut m = crate::mcp_client::Mcp::open(live.command(&["mcp", "--profile", "full"]))?;
+    let version = m.call("rhost_admin", None, serde_json::json!({"action":"version"}))?;
     assert_eq!(version, live.ok(&["version", "--json"])?.value);
-    assert_eq!(m.call("hosts", None, serde_json::json!({}))?["ok"], true);
+    assert_eq!(
+        m.call("rhost_brief", None, serde_json::json!({"action":"hosts"}))?["ok"],
+        true
+    );
     let doctor = m.call(
-        "doctor",
+        "rhost_brief",
         Some(live.host()),
-        serde_json::json!({"timeout_ms":60000}),
+        serde_json::json!({"action":"doctor","timeout_ms":60000}),
     )?;
     assert_eq!(doctor["data"]["online"], true, "{doctor}");
     assert_eq!(doctor["data"]["capabilities"]["tmux"], true);
     let connection = m.call(
-        "connection.status",
+        "rhost_brief",
         Some(live.host()),
-        serde_json::json!({}),
+        serde_json::json!({"action":"connection_status"}),
     )?;
     assert_eq!(
         connection["data"],

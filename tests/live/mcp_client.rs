@@ -5,31 +5,6 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-/// v7 tools take flat arguments. Legacy discovery operation names stay
-/// accepted so fixed callers do not need a second transport; everything else
-/// must name an action tool directly.
-fn adapt(name: &str, host: Option<&str>, arguments: Value) -> Result<(String, Value), String> {
-    let (tool, action) = match name {
-        "version" => ("rhost_admin", Some("version")),
-        "hosts" => ("rhost_brief", Some("hosts")),
-        "doctor" => ("rhost_brief", Some("doctor")),
-        "connection.status" => ("rhost_brief", Some("connection_status")),
-        tool if tool.starts_with("rhost_") => (tool, None),
-        other => return Err(format!("{other} is not a v7 tool or discovery operation")),
-    };
-    let mut fields = match arguments {
-        Value::Object(fields) => fields,
-        _ => return Err("tool arguments must be an object".into()),
-    };
-    if let Some(host) = host {
-        fields.insert("host".into(), host.into());
-    }
-    if let Some(action) = action {
-        fields.insert("action".into(), action.into());
-    }
-    Ok((tool.to_string(), Value::Object(fields)))
-}
-
 pub(super) struct Mcp {
     child: Child,
     input: Option<ChildStdin>,
@@ -89,8 +64,18 @@ impl Mcp {
             }
         }
     }
-    pub fn start(&mut self, name: &str, host: Option<&str>, fields: Value) -> Result<u64, String> {
-        let (name, arguments) = adapt(name, host, fields)?;
+    pub fn start(
+        &mut self,
+        name: &str,
+        host: Option<&str>,
+        mut arguments: Value,
+    ) -> Result<u64, String> {
+        let fields = arguments
+            .as_object_mut()
+            .ok_or("tool arguments must be an object")?;
+        if let Some(host) = host {
+            fields.insert("host".into(), host.into());
+        }
         self.sequence += 1;
         let id = self.sequence;
         self.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}}))?;
