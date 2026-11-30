@@ -4,6 +4,7 @@ use crate::transport::Client;
 use serde_json::{Value, json};
 
 mod core;
+mod foreground;
 mod input;
 pub(crate) use input::{Call, arguments as from_arguments};
 
@@ -52,6 +53,25 @@ fn execute_call(
         Ok(value) => value,
         Err(e) => return invalid(e.to_string()),
     };
+    if q.operation == "exec" {
+        return foreground::execute(client, host, q.params.get(), cancelled, guard.as_ref())
+            .unwrap_or_else(|error| failure("exec", Some(host), error));
+    }
+    if matches!(q.operation.as_str(), "fs.put" | "fs.get" | "fs.sync") {
+        return crate::files::structured_transfer(
+            client,
+            host,
+            &q.operation,
+            q.params.get(),
+            cancelled,
+        )
+        .unwrap_or_else(|error| failure(&q.operation, Some(host), error));
+    }
+    if q.operation == "run.wait"
+        && let Err(error) = crate::policy::for_host(host)
+    {
+        return failure(&q.operation, Some(host), error);
+    }
     let mut latest = None;
     let result = if q.operation == "run.wait" {
         let target = crate::runs::Target {

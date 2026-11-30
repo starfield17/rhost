@@ -1,5 +1,7 @@
 # Agent interface development contract
 
+For the current v7 interface, see [MCP profiles and tools](../../skills/rhost/references/MCP.md). The tool-group configuration below describes v5.2.0.
+
 Status: implemented for the v5.2.0 candidate. Formal publication requires the
 complete local, CI and exact-artifact real-host evidence. Schema 4 replaces schema 3 for public delivery; the published
 v5.1.0 schemas and fixtures remain immutable. Existing v5 Run and changeset

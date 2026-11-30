@@ -16,6 +16,7 @@ mod protocol;
 
 pub use openssh::{Captured, Client, Config, ConnectionStatus, MasterStatus, Reset, Streams};
 pub use process::{Capture, Keep, Recorder, Run, RunFailure, Spec, StdinSource, Stream, Tap, run};
+pub(crate) use protocol::build_guarded_script;
 pub use protocol::{
     CompletionStream, DEFAULT_REMOTE_STATE_DIR, ExecSpec, Separator, build_script, kill_command,
     new_nonce, parse_marker, wrap_script,

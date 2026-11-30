@@ -48,39 +48,38 @@ unrelated client settings.
 
 ## Discover and call tools
 
-Use the connected server's tool list; clients may add a server prefix to names.
-v7.0.0 uses schema 7 and provides state discovery, path collections, local discovery, diagnostic and session tools alongside the
-native helper/Run/file tools available in v5.0.0. Older clients expose a smaller
-set; use advertised tools or the corresponding CLI operation.
+Use the connected server's tool list. The default `core` profile exposes eight
+tools under 20 KB of serialized tool inventory. Arguments are flat and each
+tool selects an operation by action or by its input fields.
 
-| Tools in this checkout | Arguments and purpose |
+| Tool | Actions and purpose |
 | --- | --- |
-| `rhost_version`, `rhost_hosts` | Empty params, no host/boot guard; local build and best-effort alias discovery. |
-| `rhost_doctor` | host, params with optional timeout_ms/fresh; shell capability diagnosis. |
-| `rhost_connection_status` | host, empty params; shared OpenSSH master evidence. |
-| `rhost_helper_prepare`, `rhost_metadata` | host, empty params; native preparation or read-only namespace observation. |
-| `rhost_run_*` | [RUNS.md](RUNS.md): recoverable execution and separate byte streams. |
-| `rhost_fs_*` | [FILES.md](FILES.md): observations, CAS edits and named recovery. |
-| `rhost_state_*` | Explicit state discovery, usage and prune preview; [FILES.md](FILES.md#state-discovery-and-retention). |
-| `rhost_session_*` | [SESSIONS.md](SESSIONS.md): persistent terminal interaction. |
+| `rhost_exec` | Foreground shell execution with command, optional cwd, env, timeout and boot guard. |
+| `rhost_run` | `start`, `wait`, `watch`, `read`, `search`, `signal`, `list`. The local caller ledger resolves omitted Run identities and cursors where supported. |
+| `rhost_read` | Bounded reads by path or paths. Supports text, image, and auto detection. |
+| `rhost_edit` | `patch`, `write`, `changeset_apply`, `changeset_query`, `changeset_recover`. Read a file first for automatic CAS on writes and patches. |
+| `rhost_find` | Find under a root. Supply a pattern for literal text search. |
+| `rhost_term` | `create`, `list`, `exec`, `send`, `read`, `recover`, `close`. Read a screen snapshot or a raw byte range. |
+| `rhost_brief` | `brief` (default), `hosts`, `doctor`, `connection_status`. The hosts action omits host. |
+| `rhost_transfer` | `put` and `sync` use a local src and remote dst. `get` uses a remote src and local dst. |
+| `rhost_admin` | `version` (no host), `helper_prepare`, `metadata`, `state_list`, `state_usage`, `state_prune`, `run_prune`, `changeset_prune`. Requires an admin or full profile. |
 
-For example, `rhost_fs_read` takes:
+For example, call `rhost_read` with:
 
 ```json
-{"host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
+{"host":"gpu","path":"~/work/project/config.toml","max_bytes":4096}
 ```
 
-`structuredContent` is the schema-v7 envelope. Inspect operation-specific
-completion and partial-result fields. A successful Run observation can contain
-a failed child exit; an error can still contain effects or useful data.
+Responses carry the schema-v7 result envelope in `structuredContent`.
+Image bytes travel in native MCP image items. Their matching text and
+structured envelope contain metadata, including the media type and hash.
+Inspect completion and partial-result fields before retrying. A successful
+foreground call or Run observation can report a nonzero child exit.
 
-Doctor/session tools do not require native helper preparation. Doctor reports
-command presence and checks its state directory's writability. `ok:true` does
-not mean all optional capabilities exist; native readiness is a separate check.
-
-Foreground exec, transfers, tunnels, connection reset and audit queries remain
-CLI-only. MCP session exec takes inline `command`; local command-file loading
-and streaming/pipelines belong to CLI. `session attach` remains refused.
+The brief card reports boot-keyed host facts, live activity and bounded remote
+instructions. Use `refresh: true` to reprobe static facts. Doctor reports
+shell capability and state-directory evidence. Use helper preparation only
+when the workflow needs the native namespace initialized explicitly.
 
 ## One JSON request without MCP
 
@@ -95,10 +94,9 @@ EOF
 Outer fields are schema_version, operation, params, plus host for remote
 operations. Version/hosts forbid host. Both the document and params are objects;
 unknown/duplicate fields and malformed inputs fail before external submission.
-It is one operation, not a general batch/DAG language. MCP arguments omit
-schema_version and operation because the selected tool already identifies them.
+It is one operation, not a general batch/DAG language. MCP uses flat arguments. Structured requests retain the full operation inventory.
 
-Only native helper/Run/file operations accept optional `if_boot_id`. Changed
+Foreground exec and native helper, Run and file operations accept optional `if_boot_id`. Changed
 or unavailable Linux boot identity refuses capability effects; private helper
 cache preparation may still occur. Other operations reject the guard before
 probes. Omitting it makes no pinning claim.
@@ -110,6 +108,7 @@ Control calls (`run.signal`, session recover/close) have two independent slots
 and eight queue places (4 MiB). Local discovery has its own two/eight capacity.
 `MCP_BUSY` means bounded admission refused before submission. Canceled queued work
 never submits later. Control still obeys remote ownership locks and network limits.
+Foreground exec cancellation can stop its command group.
 Cancellation/EOF stop observers, not Runs or terminal panes; an already submitted
 session timeout may still interrupt if its helper continues. The SDK may suppress
 a canceled call's reply, so retain identity and inspect through a new call.
@@ -120,22 +119,21 @@ discovery are separate: clients control eager versus deferred tool definitions.
 See [Claude Code tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search)
 and Codex's tool filters. Connecting MCP does not imply zero context cost.
 
-## Select tool groups
+## Select a profile
 
-Launch `rhost mcp --tools runs,files` to expose only selected groups; options are
-`runs`, `files`, `sessions`, `diagnostics`, or default `all`. Base version, metadata,
-helper preparation and state-management tools remain available. The same filter
-rejects calls to hidden tools. Restart/reconnect to change the selection.
+Launch `rhost mcp --profile core` for the eight core tools, `--profile admin`
+for only `rhost_admin`, or `--profile full` for all nine. The profile
+filters both listing and invocation. Restart the MCP connection to change it.
+Use `--with-output-schema` to attach compact result-envelope schemas.
+The `--tools` flag and fragmented tool names were retired in v7.
 
-All tools carry conservative behavior annotations. Native reads may prepare a
-helper/cache, so their annotations do not promise a side-effect-free environment.
-Annotations are hints, not authorization. Results retain both structured JSON and
-serialized text as recommended by the MCP tools specification. Wire-byte savings
-from specialized schemas do not establish a particular client's token savings.
+Tool annotations describe conservative effects. File reads may prepare the
+native helper cache. Local policy checks apply before SSH regardless of profile.
+See [Safety](SAFETY.md#local-policy) for configuration and refusal evidence.
 
 ## Bounded context
 
-Use `run.watch` for state and completion. Supply `stdout_since`,
+Use `rhost_run` with `action: "watch"` for state and completion. Supply `stdout_since`,
 `stderr_since`, or `max_bytes` to return a bounded base64 page. Resume with
 each stream's `next`. RH02 reuses the verified helper channel across compatible
 calls. See [Run containment](RUNS.md#run-containment) for the `run.start`

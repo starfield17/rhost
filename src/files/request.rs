@@ -52,10 +52,14 @@ struct Patch {
     if_hash: Option<String>,
     edits: Vec<Edit>,
 }
-fn optional_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+pub(super) fn optional_number<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<u64>, D::Error> {
     u64::deserialize(d).map(Some)
 }
-fn optional_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+pub(super) fn optional_hash<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
 }
 fn nonnull_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -84,7 +88,7 @@ fn path(s: &str) -> Result<(), Error> {
             .with_recovery(crate::domain::Recovery::invalid())
     })
 }
-fn execute_simple(
+pub(super) fn execute_simple(
     helper: &Helper<'_>,
     host: &str,
     operation: &str,
@@ -230,6 +234,11 @@ fn invalid_read(message: &str) -> Error {
 }
 
 /// Builds the one helper request for a read and returns its byte ceiling.
+pub(super) fn validate_read_params(raw: &str) -> Result<(), Error> {
+    let input = parse(raw)?;
+    read_payload(&input).map(|_| ())
+}
+
 fn read_payload(p: &Read) -> Result<(Value, usize), Error> {
     let format = p.format.as_deref().unwrap_or("text");
     if !matches!(format, "text" | "auto" | "image") {
@@ -421,6 +430,9 @@ pub(crate) fn execute_with(
     raw: &str,
     default_excludes: Option<bool>,
 ) -> RequestOutcome {
+    if let Err(error) = super::policy::check_policy(host, operation, raw) {
+        return RequestOutcome::failed(error);
+    }
     let mut outcome = if operation == "fs.changeset.list" {
         match crate::helper::registry::execute(helper, operation, raw) {
             Ok(data) => RequestOutcome::done(data),
@@ -431,7 +443,7 @@ pub(crate) fn execute_with(
     } else if matches!(operation, "fs.search" | "fs.find") {
         super::collection::execute(helper, operation, raw, default_excludes)
     } else if operation == "fs.read_many" {
-        super::inspect::execute(helper, raw)
+        super::inspect::execute(helper, host, raw)
     } else {
         match execute_simple(helper, host, operation, raw) {
             Ok(data) => RequestOutcome::done(data),

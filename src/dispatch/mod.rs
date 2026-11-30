@@ -34,7 +34,8 @@ pub struct Invocation {
 pub enum Command {
     Mcp {
         help: bool,
-        tools: crate::mcp::Selection,
+        profile: crate::mcp::Profile,
+        with_output_schema: bool,
     },
     Request(crate::runs::Invocation),
     Version,
@@ -44,6 +45,7 @@ pub enum Command {
     HelpLeaf(Scope, String),
     Hosts(crate::hosts::Hosts),
     Doctor(crate::doctor::Doctor),
+    Brief(crate::brief::command::Brief),
     Connection(crate::connection::Connection),
     Exec(crate::exec::Exec),
     Fs(crate::files::Fs),
@@ -72,6 +74,7 @@ macro_rules! command_from {
 
 command_from!(crate::hosts::Hosts, Hosts);
 command_from!(crate::doctor::Doctor, Doctor);
+command_from!(crate::brief::command::Brief, Brief);
 command_from!(crate::connection::Connection, Connection);
 command_from!(crate::exec::Exec, Exec);
 command_from!(crate::files::Fs, Fs);

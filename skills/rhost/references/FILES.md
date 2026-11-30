@@ -112,17 +112,13 @@ A patch cannot insert into an empty file; use a hash-guarded `fs write` for that
 
 ## Structured editing
 
-MCP `rhost_fs_patch` takes `host` and `params` containing `path`, optional `if_hash` and
-`edits`. The CLI patch document above uses `sha256`; these input shapes are
-different. Use the advertised tool schema rather than pasting a CLI document
-into `params`.
+Call MCP `rhost_edit` with `action: "patch"`, `host`, `path` and `edits`. An explicit `if_hash` overrides the most recent local observation.
 
 ```json
-{"host":"gpu","params":{"path":"~/work/project/config.toml","if_hash":"<sha256-from-observation>","edits":[{"old":"debug = true","new":"debug = false"}]}}
+{"host":"gpu","action":"patch","path":"~/work/project/config.toml","edits":[{"old":"debug = true","new":"debug = false"}]}
 ```
 
-`fs.write` takes UTF-8 `content`, not a local file path. Omit `if_hash` only for
-a missing file. CLI and structured edits return the new hash. Inspect mutation
+`fs.write` takes inline UTF-8 `content`. Use `create: true` for a missing file. An existing file or patch uses explicit `if_hash` or the caller ledger. Without either, the client returns `PRECONDITION_REQUIRED` before SSH. CLI and structured edits return the new hash. Inspect mutation
 evidence even on failure; see [RECOVERY.md](RECOVERY.md).
 
 ## Search, read-many and named changesets
@@ -164,7 +160,7 @@ ends recovery for an eligible expired terminal journal.
 
 CLI views use `rhost fs changeset <apply|query|recover|prune|list> gpu --from params.json`,
 `rhost fs search gpu --from params.json`, `rhost fs find gpu --from params.json` and `rhost fs read-many gpu --from params.json`.
-Their input is the operation's params object. Request/MCP use the same semantics.
+The structured request takes the operation's params object. MCP maps these operations to the actions of `rhost_edit` and `rhost_admin`.
 
 There is no global multi-file atomic visibility or automatic rollback. Run
 validation separately and explicitly request recovery. rhost creates no project,

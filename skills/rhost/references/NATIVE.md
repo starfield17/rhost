@@ -23,6 +23,10 @@ process. Detached Run monitors and retained records survive its exit.
 
 ## Preparation policies
 
+`rhost_brief` checks existing namespace readiness. Use `rhost_admin` with
+`action: "helper_prepare"` for explicit setup, or allow `rhost_run` start
+to prepare when its omitted generation requires it.
+
 
 An explicit `RHOST_HELPER_BIN` selects exact local bytes. Alternatively,
 `RHOST_HELPER_CC`, `RHOST_HELPER_SYSROOT`, `RHOST_HELPER_BUILTINS` and

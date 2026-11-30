@@ -9,6 +9,7 @@ pub(super) fn recognizes(operation: &str) -> bool {
         "version"
             | "hosts"
             | "doctor"
+            | "host.brief"
             | "connection.status"
             | "session.create"
             | "session.list"
@@ -49,6 +50,10 @@ pub(super) fn execute(
                     ))
                 }
             }
+        }
+        "host.brief" => {
+            let data = crate::brief::execute(client, host, params, cancelled)?;
+            json(crate::brief::envelope(host, data))
         }
         "doctor" => {
             let options = crate::doctor::prepare(host, params)?;

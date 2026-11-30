@@ -95,6 +95,7 @@ pub fn sync(
     options: &SyncOptions<'_>,
     stop: Stop<'_>,
 ) -> Result<Sync, Error> {
+    crate::policy::check_file(options.host, "fs.sync", options.destination)?;
     backend::validate_remote_path(options.destination).map_err(validation)?;
     let local = backend::local_arg(options.source).map_err(validation)?;
     let mut request = backend::SyncRequest {
@@ -142,6 +143,7 @@ pub fn mirror(
     options: &SyncOptions<'_>,
     stop: Stop<'_>,
 ) -> Result<Sync, Error> {
+    crate::policy::check_file(options.host, "fs.mirror", options.source)?;
     let absolute = std::path::absolute(options.destination)
         .map_err(|error| Error::new("CONFIG_INVALID", error.to_string()))?;
     let mut local = absolute.to_string_lossy().to_string();

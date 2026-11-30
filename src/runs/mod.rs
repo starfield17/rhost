@@ -25,6 +25,27 @@ pub(crate) fn execute_params(
     boot_guard: Option<&crate::domain::BootId>,
     pool: Option<&crate::helper::mux::Pool>,
 ) -> Result<Value, Error> {
+    let policy = crate::policy::for_host(host)?;
+    policy.check_operation(operation)?;
+    if operation == "run.start" {
+        let value: serde_json::Value = serde_json::from_str(params).map_err(|e| {
+            Error::new("CONFIG_INVALID", e.to_string())
+                .with_recovery(crate::domain::Recovery::invalid())
+        })?;
+        policy.check_path(value["cwd"].as_str().unwrap_or("~"))?;
+        let program = &value["program"];
+        if let Some(script) = program["script"].as_str() {
+            policy.check_command(script)?;
+        } else if let Some(argv) = program["argv"].as_array() {
+            policy.check_command(
+                &argv
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )?;
+        }
+    }
     let target = Target {
         client,
         host,

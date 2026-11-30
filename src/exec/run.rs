@@ -67,6 +67,9 @@ pub fn run(
                 .deliver(sink, json);
         }
     };
+    if let Err(error) = crate::policy::check_exec(&command.host, command.cwd.as_deref(), &program) {
+        return Failure::from_error("exec", &command.host, error).deliver(sink, json);
+    }
     let capture = match command.max_output_bytes {
         Some(limit) => Some(usize::try_from(limit).unwrap_or(usize::MAX)),
         None if json => Some(app_exec::DEFAULT_JSON_CAPTURE),

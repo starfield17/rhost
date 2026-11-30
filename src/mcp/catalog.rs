@@ -1,0 +1,155 @@
+//! The v7 tool catalog: eight core tools plus optional admin, with action-based schemas.
+use rmcp::model::{Tool, ToolAnnotations};
+use serde_json::Value;
+use std::sync::Arc;
+
+use super::profile::Profile;
+use super::schemas::{admin, brief, edit, exec, find, output, read, run, term, transfer};
+
+fn annotations(
+    read_only: bool,
+    destructive: bool,
+    idempotent: bool,
+    open_world: bool,
+) -> ToolAnnotations {
+    ToolAnnotations::new()
+        .read_only(read_only)
+        .destructive(destructive)
+        .idempotent(idempotent)
+        .open_world(open_world)
+}
+fn tool(
+    name: &'static str,
+    description: &'static str,
+    schema: Value,
+    annotations: ToolAnnotations,
+    operations: &[&str],
+    with_output: bool,
+) -> Result<Tool, String> {
+    let input = schema
+        .as_object()
+        .cloned()
+        .ok_or("tool input schema must be an object")?;
+    let mut tool = Tool::new(name, description, input);
+    tool.annotations = Some(annotations);
+    if with_output {
+        let schema = output(operations)
+            .as_object()
+            .cloned()
+            .ok_or("tool output schema must be an object")?;
+        tool.output_schema = Some(Arc::new(schema));
+    }
+    Ok(tool)
+}
+
+pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<Tool>, String> {
+    let mut tools = Vec::new();
+    if profile.core() {
+        tools.push(tool(
+            "rhost_exec",
+            "Run one foreground shell command on an SSH host and return the schema-v7 exec envelope with exit status, stdout and stderr.",
+            exec(),
+            annotations(false, true, false, true),
+            &["exec"],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_run",
+            "Start or inspect a recoverable detached Run. action selects start|wait|watch|read|search|signal|list; start accepts program, cwd, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs.",
+            run(),
+            annotations(false, true, false, true),
+            &[
+                "run.start",
+                "run.wait",
+                "run.watch",
+                "run.read",
+                "run.search",
+                "run.signal",
+                "run.list",
+            ],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_read",
+            "Read bounded text or whole images from one or more named remote paths. Image results return native image content plus concise JSON metadata.",
+            read(),
+            annotations(true, false, true, true),
+            &["fs.read", "fs.read_many"],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_edit",
+            "Apply hash-guarded file mutations: write (create:true creates a new path), line/text patch, or a journaled changeset. if_hash is optional only when the local caller ledger has an observed hash; otherwise the request is refused with PRECONDITION_REQUIRED.",
+            edit(),
+            annotations(false, true, false, true),
+            &[
+                "fs.write",
+                "fs.patch",
+                "fs.changeset.apply",
+                "fs.changeset.query",
+                "fs.changeset.recover",
+            ],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_find",
+            "Find paths under root by POSIX glob, or search file contents for a literal pattern when pattern is present. Returns structured matches, coverage and observed file hashes.",
+            find(),
+            annotations(true, false, true, true),
+            &["fs.find", "fs.search"],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_term",
+            "Manage persistent bash/tmux terminals: create, list, exec, send, read (raw bytes or screen), recover, close. Read resumes from next byte; PTY stdout and stderr are merged.",
+            term(),
+            annotations(false, true, false, true),
+            &[
+                "session.create",
+                "session.list",
+                "session.exec",
+                "session.send",
+                "session.read",
+                "session.recover",
+                "session.close",
+            ],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_brief",
+            "Read a host card or local diagnostics. action brief (default) summarizes the remote host; hosts reads local OpenSSH aliases; doctor probes SSH, shell and state writability; connection_status inspects the shared control master.",
+            brief(),
+            annotations(true, false, true, true),
+            &["host.brief", "hosts", "doctor", "connection.status"],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_transfer",
+            "Transfer files with put, get or sync; optional delete, dry_run, checksum and mkdir_parents shape the operation.",
+            transfer(),
+            annotations(false, true, false, true),
+            &["fs.put", "fs.get", "fs.sync"],
+            with_output_schema,
+        )?);
+    }
+    if profile.admin() {
+        tools.push(tool(
+            "rhost_admin",
+            "Explicit maintenance: version, helper_prepare, metadata, state_list, state_usage, state_prune, run_prune and changeset_prune. Pruning ends retention and is not reversible.",
+            admin(),
+            annotations(false, true, false, true),
+            &[
+                "version",
+                "helper.prepare",
+                "metadata",
+                "state.list",
+                "state.usage",
+                "state.prune",
+                "run.prune",
+                "fs.changeset.prune",
+            ],
+            with_output_schema,
+        )?);
+    }
+    Ok(tools)
+}

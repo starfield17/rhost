@@ -7,29 +7,27 @@ helper. Use doctor when those dependencies need diagnosis.
 
 ## MCP interaction
 
-Available tools are `rhost_session_create`, `rhost_session_list`,
-`rhost_session_exec`, `rhost_session_send`, `rhost_session_read`,
-`rhost_session_recover` and `rhost_session_close`. Every call takes `host` and
-operation-specific `params`. Use the canonical ID returned by create afterward.
+Call `rhost_term` with `host` and an action of `create`, `list`, `exec`,
+`send`, `read`, `recover`, or `close`. Use the canonical ID returned by create.
 
 For a REPL, create a session, send its launch command with `enter: true`, then
 use send/read. Do not wait for a REPL through session exec: exec waits for a
 shell completion boundary and its timeout may interrupt the program.
 
 ```json
-{"host":"gpu","params":{"name":"debug","cwd":"~/work/project"}}
+{"host":"gpu","action":"create","name":"debug","cwd":"~/work/project"}
 ```
 
 The create arguments above are followed by a send call such as:
 
 ```json
-{"host":"gpu","params":{"session":"<session-id>","data":"python3 -i","enter":true}}
+{"host":"gpu","action":"send","session":"<session-id>","data":"python3 -i","enter":true}
 ```
 
 Send exactly one nonempty `data` or supported `key`; `enter` belongs only to
 data. For read, use `session`, `since` or `tail`, and `max_bytes` (4096 is a useful
 small page). Continue from `data.next` while `data.more` is true. Cursors count
-raw bytes, including terminal sequences; displayed text length is not a cursor.
+raw bytes including terminal sequences. Use `since: "last"` for the locally retained cursor. Select `mode: "screen"` for a bounded rendered snapshot without a cursor.
 `SESSION_BUSY` means use send/read; recover explicitly interrupts the pane.
 
 MCP cancellation/EOF stop the observer without sending Ctrl-C or closing the

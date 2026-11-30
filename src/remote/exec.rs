@@ -19,12 +19,15 @@ mod capture;
 mod cleanup;
 mod outcome;
 
-use crate::domain::{CancelSignal, ExecOutcome, InvocationToken, PreExecFailure, ProcessOutput};
+use crate::domain::{
+    BootId, CancelSignal, ExecOutcome, InvocationToken, PreExecFailure, ProcessOutput,
+};
 use crate::shell;
 use crate::transport::{
-    Client, CompletionStream, ExecSpec, Keep, Separator, StdinSource, Streams, Tap, build_script,
-    new_nonce, parse_marker, wrap_script,
+    Client, CompletionStream, ExecSpec, Keep, Separator, StdinSource, Streams, Tap,
+    build_guarded_script, build_script, new_nonce, parse_marker, wrap_script,
 };
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::Duration;
 
@@ -51,6 +54,30 @@ pub const DEFAULT_HELPER_TIMEOUT: Duration = Duration::from_secs(60);
 /// to be classified, and `ssh` says very little.
 const DIAGNOSTIC_CAPTURE: usize = 64 * 1024;
 
+pub(crate) fn unique_environment<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("unique environment names")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, String>()? {
+                if values.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate environment name"));
+                }
+            }
+            Ok(values)
+        }
+    }
+    d.deserialize_map(Unique)
+}
 pub struct Request<'a> {
     pub host: &'a str,
     pub command: &'a str,
@@ -108,6 +135,8 @@ pub enum ExecError {
     LocalState(String),
     /// The run happened but cannot be described. Not a connectivity claim.
     Internal(String),
+    ContextUnavailable,
+    ContextChanged,
 }
 
 impl ExecError {
@@ -115,6 +144,8 @@ impl ExecError {
         match self {
             Self::LocalState(_) => "CONFIG_INVALID",
             Self::Internal(_) => "INTERNAL",
+            Self::ContextUnavailable => "CONTEXT_UNAVAILABLE",
+            Self::ContextChanged => "CONTEXT_CHANGED",
         }
     }
 }
@@ -123,6 +154,8 @@ impl std::fmt::Display for ExecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::LocalState(reason) | Self::Internal(reason) => write!(f, "{reason}"),
+            Self::ContextUnavailable => f.write_str("remote boot identity unavailable"),
+            Self::ContextChanged => f.write_str("remote boot identity changed"),
         }
     }
 }
@@ -169,6 +202,43 @@ pub fn execute_stream(
     stdin: StdinSource<'_>,
     cancellation: Cancel<'_>,
 ) -> Result<ExecOutcome, ExecError> {
+    stream(
+        client,
+        request,
+        forward_stdout,
+        forward_stderr,
+        stdin,
+        cancellation,
+        None,
+    )
+}
+
+pub(crate) fn execute_structured(
+    client: &Client,
+    request: &Request<'_>,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&BootId>,
+) -> Result<ExecOutcome, ExecError> {
+    stream(
+        client,
+        request,
+        None,
+        None,
+        StdinSource::Closed,
+        Cancel::new(cancelled, &never_cancelled),
+        guard,
+    )
+}
+
+fn stream(
+    client: &Client,
+    request: &Request<'_>,
+    forward_stdout: Option<Box<dyn Write>>,
+    forward_stderr: Option<Box<dyn Write>>,
+    stdin: StdinSource<'_>,
+    cancellation: Cancel<'_>,
+    guard: Option<&BootId>,
+) -> Result<ExecOutcome, ExecError> {
     if invalid(request) {
         return Ok(ExecOutcome::not_started(
             PreExecFailure::Config,
@@ -177,10 +247,12 @@ pub fn execute_stream(
         ));
     }
     let nonce = new_nonce().map_err(|error| ExecError::Internal(error.to_string()))?;
-    let script = wrap_script(&build_script(
-        &spec(request.command, request, &nonce),
-        Separator::Nul,
-    ));
+    let spec = spec(request.command, request, &nonce);
+    let body = match guard {
+        Some(expected) => build_guarded_script(&spec, Separator::Nul, expected),
+        None => build_script(&spec, Separator::Nul),
+    };
+    let script = wrap_script(&body);
     let mut stdout = CompletionStream::new(Separator::Nul, &nonce, forward_stdout, request.capture);
     let mut stderr = Tap::new(
         forward_stderr,
@@ -201,6 +273,11 @@ pub fn execute_stream(
             &mut stderr,
         )
         .map_err(|error| ExecError::LocalState(error.to_string()))?;
+    match stdout.completion().filter(|_| guard.is_some()) {
+        Some(256) => return Err(ExecError::ContextUnavailable),
+        Some(257) => return Err(ExecError::ContextChanged),
+        _ => {}
+    }
     let output = process_output(stdout.body(), stdout.total(), stderr.body(), stderr.total())?;
     let ended = decide(
         client,

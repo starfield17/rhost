@@ -208,6 +208,7 @@ pub fn put(
     options: &PutOptions<'_>,
     stop: Stop<'_>,
 ) -> Result<Transfer, Error> {
+    crate::policy::check_file(options.host, "fs.put", options.remote)?;
     super::super::backend::validate_remote_path(options.remote).map_err(validation)?;
     let local = super::super::backend::local_arg(options.local_path).map_err(validation)?;
     let destination = super::super::backend::remote_spec(options.host, options.remote);
@@ -259,6 +260,7 @@ pub fn get(
     options: &GetOptions<'_>,
     stop: Stop<'_>,
 ) -> Result<Transfer, Error> {
+    crate::policy::check_file(options.host, "fs.get", options.remote)?;
     super::super::backend::validate_remote_path(options.remote).map_err(validation)?;
     let timeout = options
         .timeout

@@ -59,10 +59,10 @@ npx skills add starfield17/rhost --skill rhost
 | Need | Interface | Reference |
 | --- | --- | --- |
 | Foreground command, script, stdin, live output | CLI `exec` | [CLI.md](skills/rhost/references/CLI.md#foreground-execution) |
-| Recoverable work surviving CLI/MCP exit | CLI, JSON, MCP `run.*` | [RUNS.md](skills/rhost/references/RUNS.md) |
-| Bounded read/search, CAS edit, changesets | CLI, JSON, MCP `fs.*` | [FILES.md](skills/rhost/references/FILES.md) |
-| Stateful shell, REPL, debugger (`tmux`) | CLI, JSON, MCP `session.*` | [SESSIONS.md](skills/rhost/references/SESSIONS.md) |
-| Version, aliases, host diagnosis, master state | CLI, JSON, MCP | [MCP.md](skills/rhost/references/MCP.md#discover-and-call-tools) |
+| Recoverable work surviving CLI/MCP exit | CLI, JSON, MCP `rhost_run` | [RUNS.md](skills/rhost/references/RUNS.md) |
+| Bounded read/search, CAS edit, changesets | CLI, JSON, MCP `rhost_read`, `rhost_find`, `rhost_edit` | [FILES.md](skills/rhost/references/FILES.md) |
+| Stateful shell, REPL, debugger (`tmux`) | CLI, JSON, MCP `rhost_term` | [SESSIONS.md](skills/rhost/references/SESSIONS.md) |
+| Host brief, aliases, diagnosis, master state | CLI, JSON, MCP | [MCP.md](skills/rhost/references/MCP.md#discover-and-call-tools) |
 | File copies/sync (`scp`/`rsync`), tunnels, audit | CLI (`fs put/get/sync/mirror`, `tunnel`, `audit`) | [CLI.md](skills/rhost/references/CLI.md) |
 | Helper cache/build policy, `error.code` recovery, safety | Policy & recovery tables | [NATIVE.md](skills/rhost/references/NATIVE.md#preparation-policies), [RECOVERY.md](skills/rhost/references/RECOVERY.md), [SAFETY.md](skills/rhost/references/SAFETY.md) |
 
@@ -71,7 +71,7 @@ npx skills add starfield17/rhost --skill rhost
 rhost exec gpu --cwd '~/work/project' --command 'cargo test --locked'
 
 # Diagnose remote shell dependencies and prepare the C99 helper
-rhost doctor gpu --json
+rhost brief gpu --json
 rhost helper prepare gpu --json
 
 # Single closed JSON request (schema v7; MCP structuredContent uses the same envelope)

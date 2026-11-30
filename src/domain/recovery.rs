@@ -2,6 +2,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Validation,
+    Policy,
     Preparation,
     Submission,
     Observation,
@@ -13,6 +14,7 @@ impl Phase {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Validation => "validation",
+            Self::Policy => "policy",
             Self::Preparation => "preparation",
             Self::Submission => "submission",
             Self::Observation => "observation",
@@ -52,6 +54,13 @@ impl Recovery {
     pub fn invalid() -> Self {
         Self {
             phase: Phase::Validation,
+            submission: Submission::NotSubmitted,
+            action: "correct_request",
+        }
+    }
+    pub fn policy_denied() -> Self {
+        Self {
+            phase: Phase::Policy,
             submission: Submission::NotSubmitted,
             action: "correct_request",
         }

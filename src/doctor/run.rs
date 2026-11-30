@@ -29,8 +29,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: &Doctor, json: bool) -> u8
     let probe = match super::execute(client, &options, &|| false) {
         Ok(probe) => probe,
         Err(reason) => {
-            return Failure::new("doctor", &command.host, reason.code, reason.message)
-                .deliver(sink, json);
+            return Failure::from_error("doctor", &command.host, reason).deliver(sink, json);
         }
     };
     if let Some(outcome) = &probe.failure {

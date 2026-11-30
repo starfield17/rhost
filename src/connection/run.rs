@@ -24,6 +24,10 @@ pub fn status(sink: &mut Sink, client: &Client, host: &str, json: bool) -> u8 {
 }
 
 pub fn reset(sink: &mut Sink, client: &Client, host: &str, json: bool) -> u8 {
+    if let Err(error) = crate::policy::for_host(host) {
+        return crate::cli::Failure::from_error("connection.reset", host, error)
+            .deliver(sink, json);
+    }
     let timer = Timer::start("connection.reset", host);
     let reset = client.reset_connection(host);
     if let Some(reason) = &reset.error {

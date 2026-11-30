@@ -189,6 +189,7 @@ pub(super) fn routing_flags() -> Vec<FlagSpec> {
     registered.extend_from_slice(crate::runs::FLAGS);
     registered.extend_from_slice(exec_flags());
     registered.extend_from_slice(doctor_flags());
+    registered.extend_from_slice(crate::brief::command::FLAGS);
     registered.extend_from_slice(audit::AUDIT_FLAGS);
     for scope in [Scope::Session, Scope::Tunnel, Scope::Fs] {
         for leaf in leaves(scope) {
@@ -223,6 +224,11 @@ pub(crate) fn help(target: Help) -> String {
                 --stream requires --json: live output goes to stderr, one final envelope to stdout.\n");
             text
         }
+        Help::Brief => page(
+            "rhost brief <host>",
+            "Read a host card, active state, and remote instructions.",
+            crate::brief::command::FLAGS,
+        ),
         Help::Doctor => page(
             "rhost doctor <host>",
             "Probe a host and report what it supports before relying on it.",
@@ -257,6 +263,7 @@ pub(crate) fn root() -> String {
         "  rhost mcp\n",
         "  rhost exec <host> (--command <shell-program> | --command-file <local-file>)\n",
         "  rhost doctor <host> [--timeout DURATION] [--fresh]\n",
+        "  rhost brief <host>\n",
         "  rhost hosts\n",
         "  rhost connection status|reset <host>\n",
         "  rhost session create|list|exec|send|read|recover|close\n",

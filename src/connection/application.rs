@@ -6,6 +6,7 @@ pub(crate) fn observe(
     host: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ConnectionStatus, Error> {
+    crate::policy::for_host(host)?;
     let observation = Observation::new(client, cancelled);
     observation.check()?;
     let status = client.connection_status_observed(host, cancelled);

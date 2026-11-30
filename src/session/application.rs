@@ -172,6 +172,13 @@ pub(crate) fn execute(
     let observation = Observation::new(client, cancelled);
     observation.check()?;
     let operation = request.operation();
+    let policy = crate::policy::for_host(host)?;
+    policy.check_operation(operation)?;
+    match request {
+        Request::Create { cwd, .. } => policy.check_path(cwd)?,
+        Request::Exec { command, .. } => policy.check_command(command)?,
+        _ => {}
+    }
     // Reads and discovery retain their existing absence from the mutation trail.
     let timer = if matches!(request, Request::List { .. } | Request::Read { .. }) {
         None

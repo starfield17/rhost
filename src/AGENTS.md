@@ -18,6 +18,8 @@ it names.
 | --- | --- |
 | `domain/` | values, transitions, completion evidence, CAS intents (pure) |
 | `caller/` | private best-effort generation, edit observations, Run intents and cursors |
+| `brief/` | boot-keyed facts, live activity and bounded remote instructions |
+| `policy/` | local configuration, target matching and pre-dispatch refusals |
 | `helper/` | native helper sources, RH01 and RH02 codecs, preparation and raw SSH invocation |
 | `request/` | closed outer JSON requests and delivery-neutral capability composition |
 | `mcp/` | official SDK stdio adapter, scoped observation cancellation |
@@ -40,10 +42,10 @@ it names.
 | `../tests/acceptance/` | one hermetic black-box test crate, split by capability |
 | `../tests/live_exec.rs`, `../tests/live/` | feature-gated native live acceptance, split by capability |
 
-- Capabilities use the shared foundation and the concrete root primitives
-  allowed by `ALLOWED`. Capability runners may also depend on `audit` for the
-  trail and timer. The other permitted capability edge is `doctor -> connection`,
-  which reuses the shared master DTO. No other sibling edges are permitted.
+- Capabilities use the foundation and concrete root primitives in `ALLOWED`.
+  Remote entry points call `policy` before submission. Capability runners may
+  use `audit`; `doctor` reuses the connection DTO, and `brief` composes bounded
+  read operations for Runs, files and sessions.
 - `dispatch` may depend on every capability because wiring is its whole job; it
   holds no capability behavior. `request` composes structured operations through the same
   capability-owned interfaces. `main` also uses `transport` and `signals` for

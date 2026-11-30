@@ -88,6 +88,15 @@ pub fn batch(
     stop: Stop<'_>,
 ) -> Result<Batch, Error> {
     let entries = read_manifest(manifest)?;
+    let policy = crate::policy::for_host(host)?;
+    for entry in &entries {
+        if entry.operation == "put" {
+            policy.check_operation("fs.put")?;
+            policy.check_path(&entry.destination)?;
+        } else {
+            policy.check_path(&entry.source)?;
+        }
+    }
     let mut report = Batch {
         items: Vec::with_capacity(entries.len()),
         succeeded: 0,

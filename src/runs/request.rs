@@ -33,32 +33,8 @@ enum Program {
 #[serde(deny_unknown_fields)]
 struct Environment {
     inherit: bool,
-    #[serde(deserialize_with = "unique_environment")]
+    #[serde(deserialize_with = "crate::remote::exec::unique_environment")]
     values: BTreeMap<String, String>,
-}
-fn unique_environment<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<BTreeMap<String, String>, D::Error> {
-    struct Unique;
-    impl<'de> serde::de::Visitor<'de> for Unique {
-        type Value = BTreeMap<String, String>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("unique environment names")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut values = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry::<String, String>()? {
-                if values.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom("duplicate environment name"));
-                }
-            }
-            Ok(values)
-        }
-    }
-    d.deserialize_map(Unique)
 }
 fn nonnull_deadline<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     u64::deserialize(d).map(Some)

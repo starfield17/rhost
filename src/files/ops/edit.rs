@@ -66,6 +66,7 @@ pub(crate) fn observe_write(host: &str, requested: &str, result: &WriteResult) {
 
 /// A bounded page of a remote text file, plus the hash of the whole file.
 pub fn read(client: &Client, options: &ReadOptions<'_>) -> Result<Read, Error> {
+    crate::policy::check_file(options.host, "fs.read", options.path)?;
     super::super::backend::validate_remote_path(options.path).map_err(validation)?;
     if options.max_bytes == 0 || options.max_bytes > MAX_HELPER_BYTES {
         return Err(Error::new(
@@ -109,6 +110,7 @@ pub(crate) fn is_octal_mode(mode: &str) -> bool {
 
 /// Creates, or hash-guarded replaces, a remote text file.
 pub fn write(client: &Client, options: &WriteOptions<'_>) -> Result<Write, Error> {
+    crate::policy::check_file(options.host, "fs.write", options.path)?;
     super::super::backend::validate_remote_path(options.path).map_err(validation)?;
     if options.content.len() > MAX_HELPER_BYTES {
         return Err(Error::new(
@@ -163,6 +165,7 @@ pub fn patch(
     max_bytes: usize,
     timeout: Option<Duration>,
 ) -> Result<Write, Error> {
+    crate::policy::check_file(host, "fs.patch", path)?;
     super::super::backend::validate_remote_path(path).map_err(validation)?;
     if edits.is_empty() {
         return Err(Error::new("CONFIG_INVALID", "patch document has no edits"));

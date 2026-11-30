@@ -27,6 +27,14 @@ struct Many {
     lines: u64,
     #[serde(default = "cap")]
     max_bytes: usize,
+    #[serde(default, deserialize_with = "super::request::optional_hash")]
+    format: Option<String>,
+    #[serde(default, deserialize_with = "super::request::optional_number")]
+    offset_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "super::request::optional_hash")]
+    if_hash: Option<String>,
+    #[serde(default, deserialize_with = "super::request::optional_number")]
+    timeout_ms: Option<u64>,
 }
 fn parse<T: for<'a> Deserialize<'a>>(raw: &str) -> Result<T, Error> {
     serde_json::from_str(raw).map_err(|e| {
@@ -82,9 +90,16 @@ pub(super) fn call<T: for<'a> Deserialize<'a>>(
         Answer::Refused(e) => Err(super::request::refusal(e)),
     }
 }
-pub(super) fn execute(helper: &Helper<'_>, raw: &str) -> RequestOutcome {
+pub(super) fn execute(helper: &Helper<'_>, host: &str, raw: &str) -> RequestOutcome {
     let result = (|| {
         let p: Many = parse(raw)?;
+        let mut fields: Value = parse(raw)?;
+        let fields_obj = fields.as_object_mut().ok_or_else(invalid)?;
+        fields_obj.remove("paths");
+        let expanded = p.offset_bytes.is_some()
+            || p.if_hash.is_some()
+            || p.timeout_ms.is_some()
+            || p.format.as_deref().is_some_and(|format| format != "text");
         if p.paths.is_empty()
             || p.paths.len() > 64
             || p.start == 0
@@ -95,6 +110,16 @@ pub(super) fn execute(helper: &Helper<'_>, raw: &str) -> RequestOutcome {
         }
         for name in &p.paths {
             path(name)?;
+        }
+        if expanded {
+            let budget = if fields_obj.contains_key("max_bytes")
+                || !matches!(p.format.as_deref(), Some("auto" | "image"))
+            {
+                p.max_bytes
+            } else {
+                2 * 1024 * 1024
+            };
+            return expanded_reads(helper, host, p.paths, fields, budget);
         }
         let mut r: ManyResult = call(
             helper,
@@ -146,4 +171,71 @@ pub(super) fn execute(helper: &Helper<'_>, raw: &str) -> RequestOutcome {
             RequestOutcome::failed(error)
         }
     }
+}
+
+fn expanded_reads(
+    helper: &Helper<'_>,
+    host: &str,
+    paths: Vec<String>,
+    mut fields: Value,
+    mut remaining: usize,
+) -> Result<Value, Error> {
+    fields["max_bytes"] = remaining.into();
+    let Some(first) = paths.first() else {
+        return Err(invalid());
+    };
+    fields["path"] = first.clone().into();
+    super::request::validate_read_params(&fields.to_string())?;
+    let mut entries = paths.into_iter();
+    let mut items = Vec::new();
+    while remaining > 0 {
+        if fields.get("offset_bytes").is_some() && remaining < 4 {
+            break;
+        }
+        let Some(path) = entries.next() else {
+            break;
+        };
+        fields["path"] = path.clone().into();
+        fields["max_bytes"] = remaining.into();
+        let item =
+            match super::request::execute_simple(helper, host, "fs.read", &fields.to_string()) {
+                Ok(data) => {
+                    let bytes = if data["kind"] == "image" {
+                        data["bytes"].as_u64().ok_or_else(bad)? as usize
+                    } else {
+                        data["content"].as_str().ok_or_else(bad)?.len()
+                    };
+                    remaining = remaining.checked_sub(bytes).ok_or_else(bad)?;
+                    Item {
+                        path,
+                        ok: true,
+                        data: Some(data),
+                        error: None,
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.code,
+                        "REMOTE_COMMAND_CANCELLED" | "CONTEXT_CHANGED" | "CONTEXT_UNAVAILABLE"
+                    ) =>
+                {
+                    return Err(error);
+                }
+                Err(error) => Item {
+                    path,
+                    ok: false,
+                    data: None,
+                    error: Some(Detail {
+                        code: error.code.to_string(),
+                        message: error.message,
+                    }),
+                },
+            };
+        items.push(item);
+    }
+    serde_json::to_value(ManyResult {
+        items,
+        unread: entries.collect(),
+    })
+    .map_err(|_| bad())
 }

@@ -11,11 +11,12 @@ use std::time::Duration;
 
 /// Prints one `RHOST_META` line per session: its id, the liveness of its tmux
 /// session, and the base64 of its `meta.json`.
-pub fn list() -> String {
+pub fn list(limit: Option<usize>) -> String {
     let mut out = preamble();
     out.push_str(TMUX_PREFLIGHT);
     out.push_str(
         r#"[ -d "$BASE/sessions" ] || exit 0
+count=0
 for d in "$BASE"/sessions/*/; do
   [ -f "$d/meta.json" ] || continue
   id=$(basename "$d")
@@ -28,9 +29,13 @@ for d in "$BASE"/sessions/*/; do
   cwd=""
   [ -f "$d/cwd" ] && cwd=$(base64 -w0 < "$d/cwd")
   printf 'RHOST_META\t%s\t%s\t%s\t%s\n' "$id" "$alive" "$meta" "$cwd"
-done
+  count=$((count + 1))
 "#,
     );
+    if let Some(limit) = limit {
+        out.push_str(&format!("  [ \"$count\" -lt {limit} ] || break\n"));
+    }
+    out.push_str("done\n");
     out
 }
 /// Interrupts the pane under the same writer lock as exec and send, then proves

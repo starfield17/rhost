@@ -231,7 +231,7 @@ observe, and recovery is explicit; see [FILES.md](FILES.md). File failures may
 carry `error.mutation`: `not_applied`, `applied`, `partial` or `unknown`; an error
 is not proof that bytes stayed unchanged.
 
-MCP cancellation can suppress a reply. Inspect Runs through poll and sessions
+MCP cancellation can suppress a reply. Inspect Runs through watch and sessions
 through list/read. Cancellation does not itself send a pane interrupt, but a
 previously submitted session timeout may still do so. Session send/create/exec
 have no Run-style idempotency key; do not retry them through CLI just because

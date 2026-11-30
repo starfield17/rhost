@@ -37,6 +37,7 @@ pub(crate) fn execute(
     options: &Options<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Probe, Error> {
+    crate::policy::for_host(options.host)?;
     Observation::new(client, cancelled).check()?;
     let timer = Timer::start("doctor", options.host);
     let result = app::probe_observed(client, options, cancelled)

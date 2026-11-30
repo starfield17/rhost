@@ -54,10 +54,34 @@ pub(in crate::session) fn list_observed(
     host: &str,
     timeout: Duration,
 ) -> Result<Vec<Info>, Error> {
+    list_with_limit(observation, host, timeout, None)
+}
+
+pub(crate) fn list_bounded(
+    client: &Client,
+    host: &str,
+    timeout: Duration,
+    limit: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<Info>, Error> {
+    list_with_limit(
+        &Observation::new(client, cancelled),
+        host,
+        timeout,
+        Some(limit),
+    )
+}
+
+fn list_with_limit(
+    observation: &Observation<'_>,
+    host: &str,
+    timeout: Duration,
+    limit: Option<usize>,
+) -> Result<Vec<Info>, Error> {
     let stdout = run_helper(
         observation,
         host,
-        &session::list_script(),
+        &session::list_script(limit),
         timeout,
         FIELD_CAPTURE,
     )?;

@@ -103,6 +103,22 @@ pub fn new_nonce() -> Result<InvocationToken, std::io::Error> {
 /// stopped with `kill -TERM -$$`. The script always exits 0: the command's real
 /// status rides in the completion marker, which keeps the ssh-level exit status
 /// free to signal *transport* failure unambiguously.
+pub(crate) fn build_guarded_script(
+    spec: &ExecSpec<'_>,
+    separator: Separator,
+    expected: &crate::domain::BootId,
+) -> String {
+    let marker = marker_token(spec.nonce);
+    let boundary = separator.printf();
+    let expected = crate::shell::quote(expected.as_str());
+    let begin = begin_token(spec.nonce);
+    let mut script = format!(
+        "IFS= read -r rhost_boot < /proc/sys/kernel/random/boot_id 2>/dev/null || rhost_boot=''\nif [ -z \"$rhost_boot\" ]; then printf '{boundary}{begin}\\n{boundary}{marker}:256\\n'; exit 0; fi\nif [ \"$rhost_boot\" != {expected} ]; then printf '{boundary}{begin}\\n{boundary}{marker}:257\\n'; exit 0; fi\n"
+    );
+    script.push_str(&build_script(spec, separator));
+    script
+}
+
 pub fn build_script(spec: &ExecSpec<'_>, separator: Separator) -> String {
     let nonce = spec.nonce.as_str();
     let boundary = separator.printf();

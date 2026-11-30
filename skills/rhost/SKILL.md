@@ -9,27 +9,26 @@ Use the user's SSH target: alias, `user@example-host`, or hostname. Discovery
 lists local OpenSSH aliases; it is best-effort, not a host inventory.
 
 Choose the operation by its guarantees, then use its available interface.
-MCP tools take structured arguments; CLI provides streaming foreground exec,
-transfers and tunnels. Use the names/schemas advertised by the connected server.
-Missing tools can mean an older binary or a configured tool group; do not repeat an uncertain mutation
-through another interface to test whether it worked.
+Use the eight core MCP tools or the CLI. CLI foreground exec supports stdin and
+streaming. Use the tool names and schemas advertised by the connected server.
+Inspect recovery evidence before retrying through either interface.
 
 ## Read only the guide needed now
 
 | Task | Operation and reference |
 | --- | --- |
 | Ordinary command, script, stdin or streaming output | `rhost exec`; [CLI.md](references/CLI.md#foreground-execution) |
-| Build/test that must survive CLI/MCP exit | Run start/poll/signal; [RUNS.md](references/RUNS.md) |
+| Build/test that must survive CLI/MCP exit | Run start/wait/watch/signal; [RUNS.md](references/RUNS.md) |
 | Read/search files, CAS edit, named changeset recovery | [FILES.md](references/FILES.md) |
 | Stateful shell, REPL or debugger | Session create/send/read; [SESSIONS.md](references/SESSIONS.md) |
 | Connect MCP or send one JSON request | [MCP.md](references/MCP.md) |
-| Diagnose SSH/dependencies, copy/sync or forward ports | Relevant section of [CLI.md](references/CLI.md) |
+| Read a host card, diagnose SSH, copy/sync or forward ports | Relevant section of [CLI.md](references/CLI.md) |
 | Helper cache/build policy or preparation failure | [NATIVE.md](references/NATIVE.md#preparation-policies) |
 
-Native file operations prepare their helper automatically. Runs need helper
-preparation's generation/time and a caller-retained key before submission.
-Doctor diagnoses shell tools; it is not a prerequisite or readiness check for
-native operations.
+Start with `rhost brief <host>` or `rhost_brief` for boot-keyed host facts,
+live activity and remote instructions. The caller ledger fills in omitted Run
+identity, file hashes and cursors when supported. Local policy gates requests
+before SSH. See [SAFETY.md](references/SAFETY.md#local-policy).
 
 ## Keep the evidence
 

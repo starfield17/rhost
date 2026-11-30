@@ -16,7 +16,7 @@ request/result validators and fixtures remain frozen and digest-protected.
 Published v5.2.0 schema-4 and v5.3 schema-5 validators and fixtures are also
 frozen. The published v6 request and result schemas and their result fixtures
 remain frozen and digest-protected. Schema 7 adds caller-assisted inputs, Run
-wait, session screen snapshots and image reads. Schema 6 adds Run containment and FOLLOW pages. Tunnel results replace
+wait, session screen snapshots and image reads, host briefs, local policy refusals and the compact MCP profiles. Schema 6 adds Run containment and FOLLOW pages. Tunnel results replace
 `status` with `master_alive` and `destination_evidence`. Schema 5 adds
 bounded file/Run/session observations and executable range continuations;
 callers must use its validator and honor explicit coverage and retention gaps.

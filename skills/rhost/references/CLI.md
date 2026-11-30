@@ -11,6 +11,18 @@ check `rhost version --json` and `rhost <command> --help`: a symlinked skill and
 the installed binary can drift apart. Request help without `--json`;
 `--help --json` is a `USAGE_ERROR`, not a structured command inventory.
 
+## Host brief
+
+```bash
+rhost brief gpu --json
+rhost brief gpu --refresh --max-instructions-bytes 4096
+```
+
+Static facts are reused for the same boot unless refresh is requested. Every
+call queries active Runs, sessions and changesets and reads bounded UTF-8
+instructions from the remote `~/.config/rhost/AGENTS.md` when it is a regular
+file. The instruction default is 8192 bytes and the maximum is 32768.
+
 ## Foreground execution
 
 ```bash

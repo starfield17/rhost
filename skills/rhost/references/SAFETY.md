@@ -101,3 +101,31 @@ inspection before retry, including when switching CLI/MCP.
 Changeset recovery touches only named files and checks their versions. It does
 not provide workspace snapshots, Git management, globally atomic visibility or
 automatic validation/rollback. Prune explicitly ends eligible retained recovery.
+
+## Local policy
+
+Set `RHOST_POLICY` to a policy file or place it at
+`$XDG_CONFIG_HOME/rhost/policy.toml` (default `~/.config/rhost/policy.toml`).
+An explicitly named missing file or malformed policy returns `CONFIG_INVALID`.
+With no default file, operations are permitted.
+
+```toml
+[defaults]
+deny_paths = ["~/work/private"]
+deny_commands = ["example-destructive-command"]
+
+[hosts."review-*"]
+read_only = true
+allow_paths = ["~/work/review"]
+```
+
+Exact and matching wildcard host rules merge with defaults. Read-only flags
+are OR-ed. Denials are combined and win over an allow path. A host allow list
+replaces the default allow list. Paths are compared lexically by component
+before SSH. Command checks match literals or `*` patterns against command text
+or joined Run argv. These local checks cannot enforce filesystem symlink or
+shell semantics. Enforce security boundaries with remote account permissions.
+
+For a refusal, inspect `POLICY_DENIED` and `error.recovery`. It reports stage
+`policy` and submission `not_submitted`. The policy applies to CLI,
+structured requests and all MCP profiles.

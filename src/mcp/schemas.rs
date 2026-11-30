@@ -1,0 +1,393 @@
+//! Compact JSON schemas advertised by the v7 action tools.
+use serde_json::{Map, Value, json};
+const PATH: &str = "^[^\\u0000]+$";
+const TEXT: &str = "^[^\\u0000]*$";
+const BOOT: &str = "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$";
+const GENERATION: &str = "^[a-f0-9]{32}$";
+const KEY: &str = "^[1-9][0-9]{0,11}-[a-f0-9]{64}$";
+const VAR: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
+
+pub(super) fn nonempty() -> Value {
+    json!({"type":"string","minLength":1,"pattern":PATH})
+}
+pub(super) fn boot() -> Value {
+    json!({"type":"string","pattern":BOOT})
+}
+pub(super) fn int(min: u64, max: u64) -> Value {
+    json!({"type":"integer","minimum":min,"maximum":max})
+}
+pub(super) fn int_min(min: u64) -> Value {
+    json!({"type":"integer","minimum":min})
+}
+pub(super) fn boolean() -> Value {
+    json!({"type":"boolean"})
+}
+pub(super) fn text() -> Value {
+    json!({"type":"string","pattern":TEXT})
+}
+pub(super) fn choice(values: &[&str]) -> Value {
+    json!({"enum":values})
+}
+pub(super) fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
+    let mut props = Map::new();
+    for (name, value) in properties {
+        props.insert(name.into(), value);
+    }
+    let mut out = Map::new();
+    out.insert("type".into(), "object".into());
+    out.insert("additionalProperties".into(), false.into());
+    if !required.is_empty() {
+        out.insert(
+            "required".into(),
+            Value::Array(required.iter().map(|name| (*name).into()).collect()),
+        );
+    }
+    out.insert("properties".into(), Value::Object(props));
+    Value::Object(out)
+}
+pub(super) fn output(operations: &[&str]) -> Value {
+    let mut operations = operations.to_vec();
+    operations.push("request");
+    json!({
+        "type":"object",
+        "additionalProperties":false,
+        "required":["schema_version","operation","ok","data","error"],
+        "properties":{
+            "schema_version":{"const":7},
+            "operation":{"enum":operations},
+            "ok":{"type":"boolean"},
+            "host":{"type":["string","null"]},
+            "data":{},
+            "error":{"type":["object","null"]}
+        },
+        "if":{"properties":{"ok":{"const":true}}},
+        "then":{"properties":{"error":{"type":"null"}}},
+        "else":{"properties":{"error":{"type":"object","required":["code","message","retryable","recovery"]}}}
+    })
+}
+pub(super) fn exec() -> Value {
+    object(
+        vec![
+            ("host", nonempty()),
+            ("command", nonempty()),
+            ("cwd", nonempty()),
+            ("timeout_ms", int(0, 9_223_372_036_854)),
+            (
+                "env",
+                json!({
+                    "type":"object",
+                    "propertyNames":{"pattern":VAR},
+                    "additionalProperties":{"type":"string","pattern":TEXT}
+                }),
+            ),
+            ("if_boot_id", boot()),
+        ],
+        &["host", "command"],
+    )
+}
+pub(super) fn program() -> Value {
+    json!({
+        "oneOf":[
+            {
+                "type":"object","additionalProperties":false,"required":["argv"],
+                "properties":{"argv":{"type":"array","minItems":1,"maxItems":4096,
+                    "items":{"type":"string","pattern":TEXT}}}
+            },
+            {
+                "type":"object","additionalProperties":false,
+                "required":["interpreter","script","login"],
+                "properties":{
+                    "interpreter":{"type":"string","pattern":"^/[^\\u0000]+$"},
+                    "script":{"type":"string","minLength":1,"pattern":PATH},
+                    "login":{"type":"boolean"}
+                }
+            }
+        ]
+    })
+}
+pub(super) fn environment() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,"required":["inherit","values"],
+        "properties":{
+            "inherit":{"type":"boolean"},
+            "values":{"type":"object","propertyNames":{"pattern":VAR},
+                "additionalProperties":{"type":"string","pattern":TEXT}}
+        }
+    })
+}
+pub(super) fn run() -> Value {
+    let cursor = json!({"oneOf":[int_min(0), {"const":"last"}]});
+    object(
+        vec![
+            ("host", nonempty()),
+            (
+                "action",
+                choice(&["start", "wait", "watch", "read", "search", "signal", "list"]),
+            ),
+            ("generation", json!({"type":"string","pattern":GENERATION})),
+            ("key", json!({"type":"string","pattern":KEY})),
+            ("expires_unix", int(1, 999_999_999_999)),
+            ("cwd", nonempty()),
+            ("program", program()),
+            ("environment", environment()),
+            ("stdin_base64", json!({"type":"string"})),
+            ("wait_ms", int(0, 300_000)),
+            ("deadline_ms", int(1, 604_800_000)),
+            ("containment", choice(&["pgid", "cgroup"])),
+            (
+                "idempotency_tag",
+                json!({"type":"string","minLength":1,"maxLength":128,"pattern":PATH}),
+            ),
+            ("ttl_s", int(60, 86_400)),
+            ("run_id", json!({"type":"string","pattern":KEY})),
+            ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
+            ("stdout_since", cursor.clone()),
+            ("stderr_since", cursor),
+            ("max_bytes", int(1, 1_048_576)),
+            ("stream", choice(&["stdout", "stderr"])),
+            ("since", int_min(0)),
+            ("tail", int_min(0)),
+            ("until", int_min(0)),
+            ("format", choice(&["text", "base64"])),
+            (
+                "pattern",
+                json!({"type":"string","minLength":1,"maxLength":4096,
+                    "pattern":"^[^\\u0000\\r\\n]+$"}),
+            ),
+            ("max_matches", int(1, 128)),
+            ("context_lines", int(0, 20)),
+            ("limit", int(1, 256)),
+            (
+                "cursor",
+                json!({"type":"string","minLength":1,"maxLength":256}),
+            ),
+            ("if_boot_id", boot()),
+        ],
+        &["host", "action"],
+    )
+}
+pub(super) fn read() -> Value {
+    let mut schema = object(
+        vec![
+            ("host", nonempty()),
+            ("path", nonempty()),
+            (
+                "paths",
+                json!({"type":"array","minItems":1,"maxItems":64,
+                    "items":{"type":"string","pattern":TEXT}}),
+            ),
+            ("start", int_min(1)),
+            ("lines", int_min(1)),
+            ("offset_bytes", int_min(0)),
+            ("max_bytes", int(1, 8_388_608)),
+            (
+                "format",
+                json!({"enum":["text","auto","image"],"default":"auto"}),
+            ),
+            (
+                "if_hash",
+                json!({"type":"string","pattern":"^[a-f0-9]{64}$"}),
+            ),
+            ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
+            ("if_boot_id", boot()),
+        ],
+        &["host"],
+    );
+    schema["oneOf"] = json!([
+        {"required":["path"],"not":{"required":["paths"]}},
+        {"required":["paths"],"not":{"required":["path"]}}
+    ]);
+    schema
+}
+pub(super) fn edit() -> Value {
+    let edits = json!({"type":"array","minItems":1,"items":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["start","end","text"],
+         "properties":{"start":{"type":"integer","minimum":1},
+                       "end":{"type":"integer","minimum":1},"text":{"type":"string"}}},
+        {"type":"object","additionalProperties":false,"required":["old","new"],
+         "properties":{"old":{"type":"string","minLength":1},"new":{"type":"string"}}}
+    ]}});
+    object(
+        vec![
+            ("host", nonempty()),
+            (
+                "action",
+                choice(&[
+                    "patch",
+                    "write",
+                    "changeset_apply",
+                    "changeset_query",
+                    "changeset_recover",
+                ]),
+            ),
+            ("path", nonempty()),
+            ("content", text()),
+            ("edits", edits),
+            (
+                "if_hash",
+                json!({"type":"string","pattern":"^[a-f0-9]{64}$"}),
+            ),
+            ("parents", boolean()),
+            ("create", boolean()),
+            ("mode", json!({"type":"string","pattern":"^[0-7]{3,4}$"})),
+            ("generation", json!({"type":"string","pattern":GENERATION})),
+            ("key", json!({"type":"string","pattern":KEY})),
+            ("expires_unix", int(1, 999_999_999_999)),
+            (
+                "changes",
+                json!({"type":"array","minItems":1,"maxItems":64,
+                    "items":{"type":"object"}}),
+            ),
+            ("id", json!({"type":"string","pattern":KEY})),
+            ("recovery", choice(&["resume", "rollback"])),
+            ("if_boot_id", boot()),
+        ],
+        &["host", "action"],
+    )
+}
+pub(super) fn find() -> Value {
+    object(
+        vec![
+            ("host", nonempty()),
+            ("root", text()),
+            ("glob", text()),
+            (
+                "pattern",
+                json!({"type":"string","minLength":1,"maxLength":4096,
+                    "pattern":"^[^\\u0000\\r\\n]+$"}),
+            ),
+            (
+                "cursor",
+                json!({"type":"string",
+                    "pattern":"^[a-f0-9]{32}:[1-9][0-9]{0,11}-[a-f0-9]{64}:[0-9]{1,8}$"}),
+            ),
+            ("max_results", int(1, 128)),
+            ("max_matches", int(1, 512)),
+            ("max_bytes", int(1, 1_048_576)),
+            (
+                "exclude_dirs",
+                json!({"type":"array","maxItems":64,"uniqueItems":true,
+                    "items":{"type":"string","minLength":1,"maxLength":4096,"pattern":PATH}}),
+            ),
+            ("default_excludes", boolean()),
+            ("collection_ttl_seconds", int(1, 3600)),
+            ("match_offset", int_min(0)),
+            (
+                "if_hash",
+                json!({"type":"string","pattern":"^[a-f0-9]{64}$"}),
+            ),
+            ("if_boot_id", boot()),
+        ],
+        &["host", "root"],
+    )
+}
+pub(super) fn term() -> Value {
+    object(
+        vec![
+            ("host", nonempty()),
+            (
+                "action",
+                choice(&["create", "list", "exec", "send", "read", "recover", "close"]),
+            ),
+            (
+                "name",
+                json!({"type":"string","pattern":"^[A-Za-z0-9_.-]{0,64}$"}),
+            ),
+            ("cwd", text()),
+            ("shell", json!({"const":"bash"})),
+            ("timeout_ms", int(0, 9_223_372_036_854)),
+            (
+                "session",
+                json!({"type":"string","minLength":1,
+                    "pattern":"^[^\\u0000-\\u001f\\u007f-\\u009f]+$"}),
+            ),
+            ("command", nonempty()),
+            ("max_bytes", int(4, 2_097_152)),
+            ("data", nonempty()),
+            (
+                "key",
+                choice(&[
+                    "C-c", "C-d", "C-z", "C-\\", "C-u", "C-l", "C-a", "C-e", "C-w", "Enter", "Tab",
+                    "BTab", "Space", "BSpace", "Escape", "Up", "Down", "Left", "Right", "Home",
+                    "End", "PageUp", "PageDown",
+                ]),
+            ),
+            ("enter", boolean()),
+            ("since", json!({"oneOf":[int_min(0), {"const":"last"}]})),
+            ("tail", int_min(0)),
+            ("until", int_min(0)),
+            ("mode", choice(&["raw", "screen"])),
+        ],
+        &["host", "action"],
+    )
+}
+pub(super) fn brief() -> Value {
+    let mut schema = object(
+        vec![
+            ("host", nonempty()),
+            (
+                "action",
+                choice(&["brief", "hosts", "doctor", "connection_status"]),
+            ),
+            ("refresh", boolean()),
+            ("max_instructions_bytes", int(0, 32768)),
+            ("timeout_ms", int_min(0)),
+        ],
+        &[],
+    );
+    schema["if"] = json!({"required":["action"],"properties":{"action":{"const":"hosts"}}});
+    schema["then"] = json!({"properties":{"host":false,"refresh":false,"max_instructions_bytes":false,"timeout_ms":false}});
+    schema["else"] = json!({"required":["host"]});
+    schema
+}
+pub(super) fn transfer() -> Value {
+    object(
+        vec![
+            ("host", nonempty()),
+            ("action", choice(&["put", "get", "sync"])),
+            ("src", nonempty()),
+            ("dst", nonempty()),
+            ("delete", boolean()),
+            ("dry_run", boolean()),
+            ("checksum", boolean()),
+            ("mkdir_parents", boolean()),
+        ],
+        &["host", "action", "src", "dst"],
+    )
+}
+pub(super) fn admin() -> Value {
+    object(
+        vec![
+            (
+                "action",
+                choice(&[
+                    "version",
+                    "helper_prepare",
+                    "metadata",
+                    "state_list",
+                    "state_usage",
+                    "state_prune",
+                    "run_prune",
+                    "changeset_prune",
+                ]),
+            ),
+            ("host", nonempty()),
+            ("generation", json!({"type":"string","pattern":GENERATION})),
+            ("kind", choice(&["runs", "changesets", "queries"])),
+            ("limit", int(1, 256)),
+            (
+                "cursor",
+                json!({"type":"string","minLength":1,"maxLength":256}),
+            ),
+            (
+                "ids",
+                json!({"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,
+                    "items":{"type":"string","pattern":KEY}}),
+            ),
+            ("dry_run", boolean()),
+            ("id", json!({"type":"string","pattern":KEY})),
+            ("if_boot_id", boot()),
+        ],
+        &["action"],
+    )
+}

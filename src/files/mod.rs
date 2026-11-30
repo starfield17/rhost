@@ -16,12 +16,15 @@ mod inspect;
 mod native_cli;
 mod ops;
 mod page;
+mod policy;
 mod render;
 mod request;
 pub(crate) use request::execute_with;
 pub use request::{RequestOutcome, execute_params};
 mod run;
+mod structured_transfer;
 mod surface;
+pub(crate) use structured_transfer::execute as structured_transfer;
 
 pub use backend::Stop;
 pub use command::command;

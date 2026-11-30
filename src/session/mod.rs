@@ -24,6 +24,7 @@
 mod application;
 mod request;
 pub(crate) use application::execute;
+pub(crate) use ops::list_bounded;
 pub(crate) use request::prepare;
 pub mod command;
 mod dto;

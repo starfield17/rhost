@@ -16,12 +16,16 @@ pub(crate) fn dispatch(
     interrupt: &Interrupt,
 ) -> u8 {
     match command {
-        Command::Mcp { help, tools } => {
+        Command::Mcp {
+            help,
+            profile,
+            with_output_schema,
+        } => {
             if help {
-                sink.line("Usage: rhost mcp [--tools all|runs,files,sessions,diagnostics]\nServe schema-v7 operations over MCP stdio. --help shows this page; --tools restricts listing and calls (default all). Configure the MCP client with command rhost and args [\"mcp\"]. OpenSSH retains authentication and host-key ownership.");
+                sink.line("Usage: rhost mcp [--profile core|admin|full] [--with-output-schema]\nServe schema-v7 operations over MCP stdio. --help shows this page; --profile selects available tools (default core). Configure the MCP client with command rhost and args [\"mcp\"]. OpenSSH retains authentication and host-key ownership.");
                 0
             } else {
-                crate::mcp::run(client, interrupt, &tools)
+                crate::mcp::run(client, interrupt, profile, with_output_schema)
             }
         }
         Command::Request(request) => crate::request::run(sink, client, request, interrupt),
@@ -45,6 +49,9 @@ pub(crate) fn dispatch(
         }
         Command::Hosts(_request) => crate::hosts::run(sink, json),
         Command::Doctor(request) => crate::doctor::run(sink, client, &request, json),
+        Command::Brief(request) => {
+            crate::brief::run::run(sink, client, &request, json, &|| interrupt.requested())
+        }
         Command::Connection(request) => crate::connection::run(sink, client, request, json),
         Command::Exec(request) => crate::exec::run(sink, client, &request, json, interrupt),
         Command::Fs(request) => {
@@ -79,5 +86,5 @@ fn version(sink: &mut Sink) {
         "build date",
         option_env!("RHOST_BUILD_DATE").unwrap_or("unknown"),
     );
-    field(sink, "schema version", "5");
+    field(sink, "schema version", "7");
 }

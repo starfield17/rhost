@@ -53,6 +53,7 @@ pub enum Help {
     Root,
     Exec,
     Doctor,
+    Brief,
     Hosts,
     Version,
     Audit,

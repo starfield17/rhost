@@ -103,21 +103,18 @@ retention window. There is no automatic restart, scheduler or background GC.
 
 ## MCP submission
 
-Use `rhost_helper_prepare` with `host` and `params: {}`. Retain generation and
-remote time, then generate and retain a key and immutable payload before calling
-`rhost_run_start`. The tool uses the same closed params as a JSON request. This is a template;
-substitute the retained values and integer expiry before calling:
+Call `rhost_run` with `action: "start"`. The caller ledger resolves an omitted
+generation, key and expiry and prepares the namespace when necessary. Supply a
+stable `idempotency_tag` for retries of the same intent.
 
-```text
-{"host":"gpu","params":{"generation":"<generation>","key":"<expiring-key>","expires_unix":<expiry-unix-seconds>,"cwd":"~/work/project","program":{"argv":["/usr/bin/make","test"]},"environment":{"inherit":false,"values":{}},"wait_ms":10000}}
+```json
+{"host":"gpu","action":"start","idempotency_tag":"project-test","cwd":"~/work/project","program":{"argv":["make","test"]}}
 ```
 
-Replace the illustrative expiry placeholder with an integer matching the key.
-Use `rhost_run_poll` with generation/run_id and stream cursors to reconnect.
-A nonzero child exit can accompany `ok:true`; inspect `data.run.completion`.
-Bounded key deduplication does not make external side effects exactly once.
-For helper build/cache policies, load [NATIVE.md](NATIVE.md#preparation-policies)
-only when needed.
+Use the returned `run_id` with `action: "wait"` or `action: "watch"`. Set
+`stdout_since` and `stderr_since` to `"last"` for the locally retained offsets.
+Inspect `data.run.completion` for the child status. Keep explicit generation,
+key and immutable payload when the retry must move to a different client.
 
 ## Rediscover retained work
 

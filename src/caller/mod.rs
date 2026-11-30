@@ -357,3 +357,16 @@ pub(crate) fn observe_session(host: &str, id: &str, next: u64) {
         );
     });
 }
+
+/// The cached static host card for a boot, or `None` when the ledger has none.
+pub(crate) fn brief_static(host: &str) -> Option<Value> {
+    load(&path(host)).brief_static
+}
+
+/// Replaces the static host card. The card carries its own `boot_id`, which is
+/// what makes a warm read safe to reuse.
+pub(crate) fn observe_brief_static(host: &str, card: &Value) {
+    update(host, |ledger| {
+        ledger.brief_static = Some(card.clone());
+    });
+}

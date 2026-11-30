@@ -14,8 +14,10 @@ pub(crate) struct Call {
     #[serde(default, deserialize_with = "present")]
     pub if_boot_id: Option<String>,
 }
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +71,10 @@ fn validate(call: Call) -> Result<Call, Error> {
         {
             return Err(invalid("remote operation requires a host"));
         }
-        if super::core::recognizes(&call.operation) && call.if_boot_id.is_some() {
+        if (super::core::recognizes(&call.operation)
+            || matches!(call.operation.as_str(), "fs.put" | "fs.get" | "fs.sync"))
+            && call.if_boot_id.is_some()
+        {
             return Err(invalid("this operation does not support a boot guard"));
         }
     }

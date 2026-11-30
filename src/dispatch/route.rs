@@ -10,11 +10,9 @@ use super::commands;
 use crate::cli::{Help, ParsedCommand, Rejection, Scope, find_command, parse, wants_json};
 pub(super) const MCP_FLAGS: &[crate::cli::FlagSpec] = &[
     crate::cli::FlagSpec::long("help", "Show MCP stdio help"),
-    crate::cli::FlagSpec::value(
-        "tools",
-        true,
-        "Expose all tools or selected runs,files,sessions,diagnostics groups",
-    ),
+    crate::cli::FlagSpec::value("profile", true, "Expose core, admin, or full tools"),
+    crate::cli::FlagSpec::long("with-output-schema", "Include compact MCP result schemas"),
+    crate::cli::FlagSpec::value("tools", true, "Retired flag"),
 ];
 
 /// Parses a whole argv. `--json` is recognised before anything can fail, because
@@ -48,23 +46,35 @@ pub fn parse_invocation(argv: &[String]) -> super::Invocation {
         .collect();
     let command = match group.as_str() {
         "mcp" => match parse(&rest, MCP_FLAGS) {
+            _ if rest
+                .iter()
+                .take_while(|flag| *flag != "--")
+                .any(|flag| flag == "--tools" || flag.starts_with("--tools=")) =>
+            {
+                Command::Usage(Rejection::new(
+                    Scope::Root,
+                    "--tools is retired; use --profile core|admin|full",
+                ))
+            }
             Ok(p) if p.operands.is_empty() && !json => {
-                match crate::mcp::Selection::parse(p.value("tools").unwrap_or("all")) {
-                    Ok(tools) => Command::Mcp {
+                match crate::mcp::Profile::parse(p.value("profile").unwrap_or("core")) {
+                    Ok(profile) => Command::Mcp {
                         help: p.bool_flag("help"),
-                        tools,
+                        profile,
+                        with_output_schema: p.bool_flag("with-output-schema"),
                     },
                     Err(e) => Command::Usage(Rejection::new(Scope::Root, e)),
                 }
             }
             _ => Command::Usage(Rejection::new(
                 Scope::Root,
-                "rhost mcp accepts --help and --tools; MCP messages use stdin/stdout",
+                "rhost mcp accepts --help, --profile and --with-output-schema; MCP messages use stdin/stdout",
             )),
         },
         "request" | "run" | "helper" => Command::Request(crate::runs::parse(&group, &rest, json)),
         "exec" => wrap(crate::exec::command(&rest, json)),
         "doctor" => wrap(crate::doctor::command(&rest, json)),
+        "brief" => wrap(crate::brief::command::command(&rest, json)),
         "hosts" => wrap(crate::hosts::command(&rest, json)),
         "version" => commands::version_command(&rest, json),
         "connection" => wrap(crate::connection::command(&rest, json)),
