@@ -18,12 +18,12 @@ impl Runtime {
         &self,
         client: &Client,
         call: Call,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Value {
         execute_call(client, call, cancelled, Some(&self.pool), None)
     }
 }
-pub fn execute(client: &Client, raw: &str, cancelled: &dyn Fn() -> bool) -> Value {
+pub fn execute(client: &Client, raw: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> Value {
     match input::raw(raw) {
         Ok(call) => execute_call(client, call, cancelled, None, None),
         Err(error) => failure("request", None, error),
@@ -32,7 +32,7 @@ pub fn execute(client: &Client, raw: &str, cancelled: &dyn Fn() -> bool) -> Valu
 fn execute_call(
     client: &Client,
     q: Call,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
     pool: Option<&crate::helper::mux::Pool>,
     stream: Option<&mut crate::runs::Stream<'_>>,
 ) -> Value {
@@ -53,6 +53,27 @@ fn execute_call(
         Ok(value) => value,
         Err(e) => return invalid(e.to_string()),
     };
+    if matches!(
+        q.operation.as_str(),
+        "device.push" | "device.pull" | "run.matrix"
+    ) {
+        return match crate::device::execute(
+            client,
+            &q.operation,
+            host,
+            q.params.get(),
+            cancelled,
+            pool.is_some(),
+        ) {
+            Ok(data) if q.host.is_none() => {
+                json!({"schema_version":8,"operation":q.operation,"ok":true,"data":data,"error":null})
+            }
+            Ok(data) => {
+                json!({"schema_version":8,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
+            }
+            Err(error) => failure(&q.operation, q.host.as_deref(), error),
+        };
+    }
     if q.operation == "exec" {
         return foreground::execute(client, host, q.params.get(), cancelled, guard.as_ref())
             .unwrap_or_else(|error| failure("exec", Some(host), error));
@@ -73,7 +94,12 @@ fn execute_call(
         return failure(&q.operation, Some(host), error);
     }
     let mut latest = None;
-    let result = if q.operation == "run.wait" {
+    let anchored = q.operation == "run.start"
+        && serde_json::from_str::<Value>(q.params.get())
+            .is_ok_and(|params| params.get("tree").is_some() || params.get("subdir").is_some());
+    let result = if anchored {
+        crate::device::anchored_start(client, host, q.params.get(), cancelled, guard.as_ref())
+    } else if q.operation == "run.wait" {
         let target = crate::runs::Target {
             client,
             host,
@@ -139,7 +165,7 @@ fn execute_call(
     };
     match result {
         Ok(data) => {
-            json!({"schema_version":7,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
+            json!({"schema_version":8,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
         }
         Err(e) => {
             let mut envelope = failure(&q.operation, Some(host), e);
@@ -157,9 +183,9 @@ pub fn failure(operation: &str, host: Option<&str>, error: Error) -> Value {
     } else if matches!(operation, "fs.write" | "fs.patch") {
         detail["mutation"] = "not_applied".into();
     }
-    let mut envelope = json!({"schema_version":7,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
+    let mut envelope = json!({"schema_version":8,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
     if host.is_none()
-        && core::recognizes(operation)
+        && (core::recognizes(operation) || operation == "run.matrix")
         && let Some(object) = envelope.as_object_mut()
     {
         object.remove("host");

@@ -14,7 +14,7 @@ pub fn audit<'a>(
     entries: &'a [super::trail::Entry],
 ) -> Envelope<AuditDto<'a>> {
     Envelope {
-        schema_version: 7,
+        schema_version: 8,
         operation: "audit",
         ok: true,
         host: None,

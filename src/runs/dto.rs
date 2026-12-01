@@ -101,7 +101,7 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                 crate::domain::BootId::new(boot.clone())
                     .map_err(|_| protocol("invalid namespace boot identity"))?;
             }
-            json!({"schema_generations":[7],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
+            json!({"schema_generations":[8],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
         }
         2 | 3 => {
             json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false})

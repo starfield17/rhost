@@ -44,7 +44,7 @@ pub(crate) fn arguments(operation: &str, arguments: Value) -> Result<Call, Error
     }
     let args: Arguments = serde_json::from_value(arguments).map_err(|e| invalid(e.to_string()))?;
     validate(Call {
-        schema_version: 7,
+        schema_version: 8,
         operation: operation.into(),
         host: args.host,
         params: serde_json::value::to_raw_value(&args.params)
@@ -56,12 +56,12 @@ fn validate(call: Call) -> Result<Call, Error> {
     if !call.params.get().trim_start().starts_with('{') {
         return Err(invalid("params must be a JSON object"));
     }
-    if call.schema_version != 7 {
-        return Err(invalid("request requires schema v7"));
+    if call.schema_version != 8 {
+        return Err(invalid("request requires schema v8"));
     }
-    if matches!(call.operation.as_str(), "version" | "hosts") {
+    if matches!(call.operation.as_str(), "version" | "hosts" | "run.matrix") {
         if call.host.is_some() || call.if_boot_id.is_some() {
-            return Err(invalid("local discovery has no host or boot guard"));
+            return Err(invalid("this operation has no host or boot guard"));
         }
     } else {
         if call
@@ -72,7 +72,10 @@ fn validate(call: Call) -> Result<Call, Error> {
             return Err(invalid("remote operation requires a host"));
         }
         if (super::core::recognizes(&call.operation)
-            || matches!(call.operation.as_str(), "fs.put" | "fs.get" | "fs.sync"))
+            || matches!(
+                call.operation.as_str(),
+                "fs.put" | "fs.get" | "fs.sync" | "device.push" | "device.pull"
+            ))
             && call.if_boot_id.is_some()
         {
             return Err(invalid("this operation does not support a boot guard"));

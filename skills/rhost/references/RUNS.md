@@ -101,6 +101,38 @@ permission to start a second side effect. Signal refuses without a live owner.
 Prune explicitly removes only eligible expired completed records and ends their
 retention window. There is no automatic restart, scheduler or background GC.
 
+## Run matrix
+
+`rhost run --at <tree> --hosts h1,h2 --command '<program>'` and the explicit
+`rhost run matrix ...` launch one intent on several hosts. `--hosts` takes
+1..=32 unique names; `--subdir <rel_path>` runs below the pushed tree root and
+must be relative with no `..` or NUL. Shared launch flags match `run start`:
+`--argv-json`, `--shell`, `--login`, `--env`, `--inherit-env`, `--deadline`,
+`--containment`, `--tag`, `--ttl`, `--timeout`, `--max-bytes`,
+`--detach`/`--no-wait` and `--json`.
+
+Preflight is fail-closed and finishes before any host is submitted:
+
+- local policy is checked against every target host, and the first refusal is
+  `POLICY_DENIED` with `submission: "not_submitted"`;
+- the tree is resolved from each host's remote metadata. An absent tree is
+  `TREE_NOT_FOUND`; a named tree that resolves to different `tree_hash` values
+  across hosts, or a pinned hash that disagrees with remote metadata, is
+  `TREE_MISMATCH`. Both refuse before any Run starts.
+
+Accepted work fans out as ordinary recoverable Runs, in parallel across at most
+eight hosts, through the same caller-assisted launch and `run wait` machinery.
+A local timeout or interrupt ends observation only and never signals a remote
+Run. The default waits for every host; `--detach`/`--no-wait` returns each
+host's `run_id` and `generation` immediately.
+
+The result envelope is hostless: `host` is omitted, and `data.hosts` is a
+per-host array in the requested host order. Each item carries `host`, `ok`,
+`remote_path`, `tree_hash`, `generation`, `run_id`, `status`, `exit_code`,
+`signal`, `stdout`, `stderr`, the truncation flags and `error`. `data.failed`
+counts failed hosts. The process exits `0` when `data.failed` is `0` and `255`
+otherwise.
+
 ## MCP submission
 
 Call `rhost_run` with `action: "start"`. The caller ledger resolves an omitted
@@ -115,6 +147,17 @@ Use the returned `run_id` with `action: "wait"` or `action: "watch"`. Set
 `stdout_since` and `stderr_since` to `"last"` for the locally retained offsets.
 Inspect `data.run.completion` for the child status. Keep explicit generation,
 key and immutable payload when the retry must move to a different client.
+
+For several hosts, use `action: "matrix"` with `hosts` and `tree` instead of a
+single `host`. Action `"start"` also accepts an optional `tree` to pin a pushed
+tree.
+
+```json
+{"action":"matrix","hosts":["gpu","staging"],"tree":"project","program":{"argv":["make","test"]}}
+```
+
+Per-host results keep the requested host order. See
+[Run matrix](#run-matrix).
 
 ## Rediscover retained work
 

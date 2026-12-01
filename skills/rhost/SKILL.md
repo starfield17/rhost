@@ -19,6 +19,7 @@ Inspect recovery evidence before retrying through either interface.
 | --- | --- |
 | Ordinary command, script, stdin or streaming output | `rhost exec`; [CLI.md](references/CLI.md#foreground-execution) |
 | Build/test that must survive CLI/MCP exit | Run start/wait/watch/signal; [RUNS.md](references/RUNS.md) |
+| Publish working trees, run across hosts, or pull results | Push/matrix/pull; [CLI.md](references/CLI.md#device-mode) |
 | Read/search files, CAS edit, named changeset recovery | [FILES.md](references/FILES.md) |
 | Stateful shell, REPL or debugger | Session create/send/read; [SESSIONS.md](references/SESSIONS.md) |
 | Connect MCP or send one JSON request | [MCP.md](references/MCP.md) |
@@ -28,12 +29,12 @@ Inspect recovery evidence before retrying through either interface.
 Start with `rhost brief <host>` or `rhost_brief` for boot-keyed host facts,
 live activity and remote instructions. The caller ledger fills in omitted Run
 identity, file hashes and cursors when supported. Local policy gates requests
-before SSH. See [SAFETY.md](references/SAFETY.md#local-policy).
+before submission. See [SAFETY.md](references/SAFETY.md#local-policy).
 
 ## Keep the evidence
 
 - Use CLI `--json` for hashes and programmatic decisions. MCP returns the same
-  schema-v7 envelope in `structuredContent`. Branch on `error.code` and the
+  schema-v8 envelope in `structuredContent`. Branch on `error.code` and the
   operation's completion/mutation evidence plus `error.recovery`, never English
   messages alone.
 - Replacing or patching a file requires an observed hash. Re-read and merge on

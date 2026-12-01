@@ -37,6 +37,8 @@ pub enum StdinSource<'a> {
     /// A fixed payload written by a detached feeder, so a large payload can
     /// never deadlock the loop that owns the deadline.
     Payload(&'a [u8]),
+    /// Stream an already-open file into the child without buffering it in memory.
+    File(&'a std::fs::File),
     /// Nothing to read: the child's stdin is /dev/null.
     Closed,
 }
@@ -169,6 +171,12 @@ pub fn run(spec: &Spec<'_>, stdout: &mut dyn Stream, stderr: &mut dyn Stream) ->
         .stdin(match spec.stdin {
             StdinSource::Inherit => Stdio::inherit(),
             StdinSource::Payload(_) => Stdio::piped(),
+            StdinSource::File(file) => match file.try_clone() {
+                Ok(file) => Stdio::from(file),
+                Err(error) => {
+                    return settle(start, None, false, false, Some(RunFailure::Spawn(error)));
+                }
+            },
             StdinSource::Closed => Stdio::null(),
         })
         .stdout(Stdio::piped())

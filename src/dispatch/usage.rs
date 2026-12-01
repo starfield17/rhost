@@ -187,6 +187,7 @@ pub(super) fn routing_flags() -> Vec<FlagSpec> {
     registered.extend_from_slice(ROOT_FLAGS_ALL);
     registered.extend_from_slice(super::route::MCP_FLAGS);
     registered.extend_from_slice(crate::runs::FLAGS);
+    registered.extend_from_slice(crate::device::command::FLAGS);
     registered.extend_from_slice(exec_flags());
     registered.extend_from_slice(doctor_flags());
     registered.extend_from_slice(crate::brief::command::FLAGS);
@@ -258,7 +259,10 @@ pub(crate) fn root() -> String {
         "\n",
         "Usage:\n",
         "  rhost request --from <file|->\n",
-        "  rhost run start|poll|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
+        "  rhost run start|matrix|poll|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
+        "  rhost push <local_dir> <host> [--name <tree>] [flags]\n",
+        "  rhost pull <host> <remote_path> <local_dst> (--at <tree> | --run <run_id>)\n",
+        "  rhost run --at <tree> --hosts <host,...> --command <script>\n",
         "  rhost helper prepare|status <host>\n",
         "  rhost mcp\n",
         "  rhost exec <host> (--command <shell-program> | --command-file <local-file>)\n",

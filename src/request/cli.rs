@@ -62,7 +62,9 @@ pub fn run(
     };
     let status = if value["operation"] == "run.wait" {
         wait_status(&value, interrupt)
-    } else if value["ok"] == true {
+    } else if value["ok"] == true
+        && (value["operation"] != "run.matrix" || value["data"]["failed"] == 0)
+    {
         0
     } else {
         255

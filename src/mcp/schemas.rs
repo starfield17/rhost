@@ -53,7 +53,7 @@ pub(super) fn output(operations: &[&str]) -> Value {
         "additionalProperties":false,
         "required":["schema_version","operation","ok","data","error"],
         "properties":{
-            "schema_version":{"const":7},
+            "schema_version":{"const":8},
             "operation":{"enum":operations},
             "ok":{"type":"boolean"},
             "host":{"type":["string","null"]},
@@ -117,12 +117,21 @@ pub(super) fn environment() -> Value {
 }
 pub(super) fn run() -> Value {
     let cursor = json!({"oneOf":[int_min(0), {"const":"last"}]});
-    object(
+    let mut schema = object(
         vec![
             ("host", nonempty()),
             (
+                "hosts",
+                json!({"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":nonempty()}),
+            ),
+            ("tree", nonempty()),
+            ("subdir", nonempty()),
+            ("wait", boolean()),
+            (
                 "action",
-                choice(&["start", "wait", "watch", "read", "search", "signal", "list"]),
+                choice(&[
+                    "start", "matrix", "wait", "watch", "read", "search", "signal", "list",
+                ]),
             ),
             ("generation", json!({"type":"string","pattern":GENERATION})),
             ("key", json!({"type":"string","pattern":KEY})),
@@ -163,8 +172,15 @@ pub(super) fn run() -> Value {
             ),
             ("if_boot_id", boot()),
         ],
-        &["host", "action"],
-    )
+        &["action"],
+    );
+    schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});
+    schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"timeout_ms":int(0,300000)}});
+    schema["else"] = json!({"required":["host"],"properties":{"hosts":false,"wait":false},
+        "if":{"properties":{"action":{"const":"start"}}},
+        "then":{"not":{"required":["cwd","tree"]},"dependentRequired":{"subdir":["tree"]}},
+        "else":{"properties":{"tree":false,"subdir":false}}});
+    schema
 }
 pub(super) fn read() -> Value {
     let mut schema = object(
@@ -341,10 +357,19 @@ pub(super) fn brief() -> Value {
     schema
 }
 pub(super) fn transfer() -> Value {
-    object(
+    let mut schema = object(
         vec![
             ("host", nonempty()),
-            ("action", choice(&["put", "get", "sync"])),
+            ("action", choice(&["put", "get", "sync", "push", "pull"])),
+            ("local_path", nonempty()),
+            ("remote_rel_path", nonempty()),
+            ("name", nonempty()),
+            ("tree", nonempty()),
+            ("run_id", json!({"type":"string","pattern":KEY})),
+            ("generation", json!({"type":"string","pattern":GENERATION})),
+            ("excludes", json!({"type":"array","items":nonempty()})),
+            ("respect_gitignore", boolean()),
+            ("timeout_ms", int_min(0)),
             ("src", nonempty()),
             ("dst", nonempty()),
             ("delete", boolean()),
@@ -352,8 +377,15 @@ pub(super) fn transfer() -> Value {
             ("checksum", boolean()),
             ("mkdir_parents", boolean()),
         ],
-        &["host", "action", "src", "dst"],
-    )
+        &["host", "action"],
+    );
+    schema["allOf"] = json!([
+        {"if":{"properties":{"action":{"enum":["put","get","sync"]}}},"then":{"required":["src","dst"]}},
+        {"if":{"properties":{"action":{"const":"push"}}},"then":{"required":["local_path"]}},
+        {"if":{"properties":{"action":{"const":"pull"}}},"then":{"required":["local_path","remote_rel_path"],
+            "oneOf":[{"required":["tree"],"properties":{"run_id":false,"generation":false}},{"required":["run_id"],"properties":{"tree":false}}]}}
+    ]);
+    schema
 }
 pub(super) fn admin() -> Value {
     object(

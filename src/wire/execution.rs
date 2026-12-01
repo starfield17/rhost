@@ -194,7 +194,7 @@ pub fn exec<'a>(host: &str, result: &'a domain::ExecOutcome) -> Envelope<ExecDto
         _ => None,
     };
     Envelope {
-        schema_version: 7,
+        schema_version: 8,
         operation: "exec",
         ok: failure.is_none(),
         host: Some(host.into()),

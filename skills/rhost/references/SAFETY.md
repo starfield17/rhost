@@ -35,6 +35,23 @@ and current content before a mutation, and verify the result afterward. If the
 task requires those guarantees, report that the required rhost operation is
 unavailable rather than recreating it with an unguarded shell command.
 
+## Pushed trees and multi-host runs
+
+- `push` never runs remote `git` and never transfers `.git/`. Pushed working
+  directories stay free of rhost files: metadata is kept in sibling `.meta/`
+  records outside the tree. Do not move or edit that metadata by hand.
+- `push --delete` prunes extraneous files only inside a named tree root; it
+  never removes anything outside the managed tree and has no override.
+- `pull --delete` prunes the local destination and is refused for `/` and
+  `$HOME`. Preview with `--dry-run --delete`, then remove only `--dry-run`.
+- Local policy gates `push` and `pull` before transferring files, including read-only host
+  rules. A matrix run checks policy on every target before dispatching to any
+  host; the first refusal is `POLICY_DENIED` with `not_submitted`.
+- Matrix preflight resolves the tree on every listed host before starting any
+  Run. Missing or disagreeing tree metadata refuses the whole request
+  (`TREE_NOT_FOUND`, `TREE_MISMATCH`) rather than running on a subset. Do not
+  delete remote tree metadata to make a preflight pass.
+
 ## Sessions and tunnels
 
 Session writers share a remote lock. Do not bypass `SESSION_BUSY` or
@@ -79,7 +96,9 @@ Remote v4 state resolves as
 `${RHOST_REMOTE_STATE:-$HOME/.local/state/rhost/v4}`. It holds session records and
 short-lived exec pid evidence; it is separate from v3 state. Local v4 state is
 under `${RHOST_STATE_DIR:-<platform-state-root>}/v4`, including `audit.jsonl` and
-tunnel records. Do not put either state root in a repository.
+tunnel records. Do not put either state root in a repository. The local caller
+ledger is optional for pushed trees. Deleting it leaves
+`push`, `run --at` and `pull` available because remote tree metadata is authoritative.
 
 The audit trail is bounded and fail-open. It records operation metadata and a
 bounded command summary, never environment maps, file contents, or send payloads.

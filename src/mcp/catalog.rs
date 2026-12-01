@@ -47,7 +47,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
     if profile.core() {
         tools.push(tool(
             "rhost_exec",
-            "Run one foreground shell command on an SSH host and return the schema-v7 exec envelope with exit status, stdout and stderr.",
+            "Run one foreground shell command on an SSH host and return the schema-v8 exec envelope with exit status, stdout and stderr.",
             exec(),
             annotations(false, true, false, true),
             &["exec"],
@@ -55,11 +55,12 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_run",
-            "Start or inspect a recoverable detached Run. action selects start|wait|watch|read|search|signal|list; start accepts program, cwd, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs.",
+            "Start or inspect a recoverable detached Run. action selects start|matrix|wait|watch|read|search|signal|list; start accepts program, cwd or tree, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs. Matrix launches from the same pinned tree across hosts.",
             run(),
             annotations(false, true, false, true),
             &[
                 "run.start",
+                "run.matrix",
                 "run.wait",
                 "run.watch",
                 "run.read",
@@ -125,10 +126,10 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_transfer",
-            "Transfer files with put, get or sync; optional delete, dry_run, checksum and mkdir_parents shape the operation.",
+            "Transfer with put, get or sync. Push publishes a working tree from local_path. Pull copies remote_rel_path from a pushed tree or Run into local_path.",
             transfer(),
             annotations(false, true, false, true),
-            &["fs.put", "fs.get", "fs.sync"],
+            &["fs.put", "fs.get", "fs.sync", "device.push", "device.pull"],
             with_output_schema,
         )?);
     }

@@ -112,6 +112,8 @@ impl Rule {
                 operation,
                 "exec"
                     | "run.start"
+                    | "run.matrix"
+                    | "device.push"
                     | "run.signal"
                     | "run.prune"
                     | "fs.write"

@@ -152,3 +152,74 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
 }
 
 pub(crate) use wait::{Stream, execute as wait};
+
+pub(crate) fn cwd(
+    client: &Client,
+    host: &str,
+    run: &str,
+    generation: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    let mut params = serde_json::json!({"run_id":run,"wait_ms":0,"max_bytes":1});
+    if let Some(generation) = generation {
+        params["generation"] = generation.into();
+    }
+    let observation = execute_params(
+        client,
+        host,
+        "run.poll",
+        &params.to_string(),
+        cancelled,
+        None,
+        None,
+    )?;
+    let generation = observation["run"]["generation"]
+        .as_str()
+        .ok_or_else(|| crate::helper::codec::protocol("missing Run generation"))?;
+    let mut writer = crate::helper::Writer::default();
+    writer.text(generation)?;
+    writer.text(run)?;
+    let bytes = Helper::new(client, host)
+        .with_cancellation(cancelled)
+        .call(19, writer, 0)?;
+    let mut reader = crate::helper::Reader::new(&bytes);
+    let path = reader.text()?;
+    reader.done()?;
+    if !path.starts_with('/') || path.contains('\0') {
+        return Err(crate::helper::codec::protocol(
+            "invalid Run working directory",
+        ));
+    }
+    Ok(path)
+}
+
+pub(crate) fn validate_start(client: &Client, host: &str, params: &str) -> Result<(), Error> {
+    let target = Target {
+        client,
+        host,
+        cancelled: &|| false,
+        boot_guard: None,
+        pool: None,
+    };
+    assist::validate_start(&target, params)
+}
+
+pub(crate) fn anchor_params(raw: &str) -> Result<(String, Option<String>, Option<String>), Error> {
+    let mut fields = assist::start_fields(raw)?;
+    let mut field = |name| {
+        fields
+            .remove(name)
+            .map(|v| {
+                serde_json::from_str::<String>(v.get()).map_err(|e| {
+                    Error::new("CONFIG_INVALID", e.to_string())
+                        .with_recovery(crate::domain::Recovery::invalid())
+                })
+            })
+            .transpose()
+    };
+    let tree = field("tree")?;
+    let subdir = field("subdir")?;
+    let raw = serde_json::to_string(&fields)
+        .map_err(|e| crate::helper::codec::protocol(&e.to_string()))?;
+    Ok((raw, tree, subdir))
+}

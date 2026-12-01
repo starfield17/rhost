@@ -358,3 +358,21 @@ pub(super) fn execute(
     }
     result
 }
+
+pub(super) fn start_fields(raw: &str) -> Result<Fields, Error> {
+    use serde::de::Deserializer;
+    let mut deserializer = serde_json::Deserializer::from_str(raw);
+    let fields = deserializer
+        .deserialize_map(Unique)
+        .map_err(|e| invalid(e.to_string()))?;
+    deserializer.end().map_err(|e| invalid(e.to_string()))?;
+    Ok(fields)
+}
+
+pub(super) fn validate_start(target: &Target<'_>, raw: &str) -> Result<(), Error> {
+    let mut fields = start_fields(raw)?;
+    if !fields.contains_key("generation") {
+        set(&mut fields, "generation", PLACEHOLDER_GENERATION)?;
+    }
+    Start::parse(target, &mut fields).map(|_| ())
+}

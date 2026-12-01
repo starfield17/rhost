@@ -110,6 +110,16 @@ EOF
 
 A patch cannot insert into an empty file; use a hash-guarded `fs write` for that replacement.
 
+## Pushed trees and results
+
+Device Mode moves whole working trees, not individual compare-and-swap edits.
+`push` publishes a local directory as a content-addressed or named tree, and
+`pull` fetches a file or directory back from a tree or from a Run's `cwd`. Push
+and pull do not widen file observation: `fs read` still names one exact remote
+file and requires its own hash before replacement. See
+[CLI.md](CLI.md#device-mode) and
+[SAFETY.md](SAFETY.md#pushed-trees-and-multi-host-runs).
+
 ## Structured editing
 
 Call MCP `rhost_edit` with `action: "patch"`, `host`, `path` and `edits`. An explicit `if_hash` overrides the most recent local observation.

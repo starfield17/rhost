@@ -4,7 +4,7 @@ Read `ok`, `error.code`, `error.retryable`, and the operation's `data`. English
 messages are diagnostics, not a branching interface. Missing evidence remains
 unknown rather than being converted into success or safe retry permission.
 
-Schema 7 supplies `error.recovery`: stage (validation/preparation/submission/
+Schema 8 supplies `error.recovery`: stage (validation/preparation/submission/
 execution/observation/operation/policy/unknown),
 submission (not_submitted/may_have_submitted/confirmed), and action. Confirmed
 submission does not mean successful completion.
@@ -152,14 +152,34 @@ Resume a FOLLOW observation using its last consumed offsets.
 - `SYNC_REJECTED` is a safety refusal before transfer. On the remote side it is
   evaluated against the destination after symlink resolution. Correct the target;
   do not work around it with shell expansion.
-- `TRANSFER_FAILED` is a local scp/rsync failure after an attempted transfer.
-  Inspect the tool diagnostic and actual destination before retrying.
+- `TRANSFER_FAILED` is a local scp/rsync/tar failure after an attempted
+  transfer, including device `push` and `pull`. Inspect the tool diagnostic and
+  actual destination before retrying.
 - `TUNNEL_FAILED` leaves forward state uncertain. A failed `tunnel open` may
   retain a record when its master could still be running; inspect `tunnel list`
   before opening another forward. Preserve the record until the named master
   can be checked or closed. `TUNNEL_NOT_FOUND` means no record exists for that
   canonical ID. OpenSSH tunnel liveness and destination evidence appear in
   `master_alive` and `destination_evidence`.
+
+## Device trees and matrix runs
+
+- `TREE_NOT_FOUND` means the referenced pushed tree has no remote metadata on the
+  target host, so no Run was started there. It is not retryable, `stage` is
+  `validation`, and `submission` is `not_submitted`. Push the tree to that host,
+  or confirm the intended name or hash; do not create a placeholder directory to
+  make resolution pass.
+- `TREE_MISMATCH` means a named tree resolved to different `tree_hash` values
+  across target hosts, or a pinned `tree_hash` disagreed with the remote
+  metadata. It is not retryable, `stage` is `validation`, and `submission` is
+  `not_submitted`; no Run was started. Re-push the intended content or pin the
+  content-addressed hash. Do not edit or delete remote metadata to force a
+  match.
+
+A `push` reports `reused: true` when the remote content-addressed tree already
+matches, so a repeated push is not a new transfer. A `push` or `pull` that
+failed after it started leaves partial remote or local effects; inspect both
+ends before retrying.
 
 ## Safe recovery sequence
 

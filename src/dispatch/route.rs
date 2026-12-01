@@ -72,6 +72,7 @@ pub fn parse_invocation(argv: &[String]) -> super::Invocation {
             )),
         },
         "request" | "run" | "helper" => Command::Request(crate::runs::parse(&group, &rest, json)),
+        "push" | "pull" => Command::Request(crate::device::command::parse(&group, &rest, json)),
         "exec" => wrap(crate::exec::command(&rest, json)),
         "doctor" => wrap(crate::doctor::command(&rest, json)),
         "brief" => wrap(crate::brief::command::command(&rest, json)),

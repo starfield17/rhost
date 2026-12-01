@@ -119,7 +119,7 @@ static int submit(uint32_t kind,rh_reader *r) {
         int lock=openat(directory,"owner.lock",O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
         rh_status initial={0};initial.state=1;initial.cgroup=q.cgroup;
         if(lock<0 || flock(lock,LOCK_EX)<0 || !rh_atomic(directory,"request",r->data,r->size) ||
-           !rh_atomic(directory,"fingerprint",hash,32) || !rh_atomic(directory,"stdin",q.input,q.input_size) ||
+           !rh_atomic(directory,"cwd",q.cwd,strlen(q.cwd)) || !rh_atomic(directory,"fingerprint",hash,32) || !rh_atomic(directory,"stdin",q.input,q.input_size) ||
            !rh_status_write(directory,&initial) || renameat(s.runs,staging,s.runs,q.key)<0 || fsync(s.runs)<0) {
             if(lock>=0)close(lock);close(directory);error="STATE_UNAVAILABLE";goto refused;
         }
@@ -160,6 +160,14 @@ refused:
     rh_cgroup_close(&group,1);
     rh_state_close(&s);rh_start_free(&q);return rh_refuse(kind,error,"Run submission refused");
 }
+static int run_cwd(uint32_t kind,int directory) {
+    unsigned char *path=NULL;size_t size=0;
+    if(!rh_file(directory,"cwd",&path,&size,1048576) || !size || path[0]!='/' || memchr(path,0,size)) {
+        free(path);return rh_refuse(kind,"STATE_UNAVAILABLE","Run has no authoritative working directory");
+    }
+    rh_buf b={0};rh_byte(&b,0);rh_bytes(&b,path,size);free(path);
+    int result=rh_emit(kind,&b);free(b.data);return result;
+}
 static int signal_run(uint32_t kind,int directory,unsigned tag,const char *key) {
     unsigned char delivered=0,message=(unsigned char)tag;
     int fd=rh_control_open(directory);
@@ -187,13 +195,13 @@ int rh_runs(uint32_t kind,rh_reader *r) {
     if(kind==2)return submit(kind,r);
     char *generation=NULL,*key=NULL;uint32_t wait=0,cap=4096;uint64_t out=0,err=0,expiry;unsigned signal_tag=0,which=0,selection=0;uint64_t tail=0,until=UINT64_MAX;
     if(kind!=7 && kind!=8)generation=rh_read_text(r);
-    if(kind==3 || kind==5 || kind==9 || kind==10)key=rh_read_text(r);
+    if(kind==3 || kind==5 || kind==9 || kind==10 || kind==19)key=rh_read_text(r);
     if(kind==3){wait=rh_read_int(r);out=rh_read_long(r);err=rh_read_long(r);cap=rh_read_int(r);}
     if(kind==9)wait=rh_read_int(r);
     if(kind==10){which=rh_read_byte(r);selection=rh_read_byte(r);out=rh_read_long(r);tail=rh_read_long(r);until=rh_read_long(r);cap=rh_read_int(r);}
     if(kind==5)signal_tag=rh_read_byte(r);
     if(!rh_done(r) || ((kind!=7 && kind!=8) && !rh_generation(generation)) ||
-       ((kind==3 || kind==5 || kind==9 || kind==10) && !rh_key(key,&expiry)) || wait>300000 || (kind==10 && (which<1 || which>2 || selection>3 || cap<4)) || !cap || cap>1048576 || (kind==5 && (signal_tag<1 || signal_tag>3))) {
+       ((kind==3 || kind==5 || kind==9 || kind==10 || kind==19) && !rh_key(key,&expiry)) || wait>300000 || (kind==10 && (which<1 || which>2 || selection>3 || cap<4)) || !cap || cap>1048576 || (kind==5 && (signal_tag<1 || signal_tag>3))) {
         free(generation);free(key);return rh_refuse(kind,"PROTOCOL_ERROR","invalid Run request");
     }
     const char *context=rh_context_error();if(context){free(generation);free(key);return rh_refuse(kind,context,"boot guard refused operation");}
@@ -206,12 +214,13 @@ int rh_runs(uint32_t kind,rh_reader *r) {
         uint64_t now=0;if(!(kind==7?rh_clock(&s,&now):rh_clock_read(&s,&now))){free(b.data);result=rh_refuse(kind,"STATE_UNAVAILABLE","cannot establish effective clock");goto done;}
         rh_long(&b,now);char boot[37];(void)rh_boot_id(boot);rh_text(&b,boot);result=rh_emit(kind,&b);free(b.data);goto done;
     }
-    if(kind==3 || kind==5 || kind==9 || kind==10) {
+    if(kind==3 || kind==5 || kind==9 || kind==10 || kind==19) {
         int directory=openat(s.runs,key,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(!rh_valid_run_directory(directory)){if(directory>=0)close(directory);result=rh_refuse(kind,"RUN_NOT_FOUND","Run is not available");goto done;}
         (void)flock(s.registry,LOCK_UN);
         if(kind==3)result=observation(kind,&s,key,directory,wait,out,err,cap,0);
         else if(kind==10)result=read_run(kind,&s,key,directory,which,selection,out,tail,until,cap);
+        else if(kind==19)result=run_cwd(kind,directory);
         else if(kind==9)result=rh_watch(kind,&s,key,directory,wait);
         else result=signal_run(kind,directory,signal_tag,key);
         close(directory);goto done;

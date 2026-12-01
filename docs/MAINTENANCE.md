@@ -1,6 +1,6 @@
 # Maintenance policy
 
-v7.0 uses one schema-v7 envelope for all public JSON operations. Changes are conservative by default:
+v7.1 uses one schema-v8 envelope for all public JSON operations. Changes are conservative by default:
 the contract and existing gates define the product, and implementation work does
 not grant permission to reinterpret them.
 
@@ -11,11 +11,13 @@ compatibility generation, not a release train.
 
 A producer may keep its current schema version only when every DTO shape it can
 emit is accepted by the published compatibility validator for that generation.
-All actual DTO cases must pass the active schema v7. Published v5.1.0 schema-3
+All actual DTO cases must pass the active schema v8. Published v5.1.0 schema-3
 request/result validators and fixtures remain frozen and digest-protected.
 Published v5.2.0 schema-4 and v5.3 schema-5 validators and fixtures are also
 frozen. The published v6 request and result schemas and their result fixtures
-remain frozen and digest-protected. Schema 7 adds caller-assisted inputs, Run
+remain frozen and digest-protected. The published v7.0.0 request and result
+validators are frozen in `schemas/compat/`. Schema 8 adds Device Mode and two
+tree refusals. Schema 7 adds caller-assisted inputs, Run
 wait, session screen snapshots and image reads, host briefs, local policy refusals and the compact MCP profiles. Schema 6 adds Run containment and FOLLOW pages. Tunnel results replace
 `status` with `master_alive` and `destination_evidence`. Schema 5 adds
 bounded file/Run/session observations and executable range continuations;
@@ -132,6 +134,10 @@ disposable SSH on Linux, with a separate Linux ASan/UBSan and allocation-failure
 build. The client uses a versioned HTTPS SHA-256 sidecar to verify downloaded
 Linux helpers. Automatic preparation can also use an existing remote C99
 compiler. A configured client-side compiler is an explicit build choice.
+
+Device Mode writes the resolved working directory into new Run records. Earlier
+records remain readable by Run observation, and anchored pull requires that cwd
+evidence.
 
 ## Publication procedure
 

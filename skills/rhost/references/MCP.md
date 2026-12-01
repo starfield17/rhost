@@ -55,14 +55,18 @@ tool selects an operation by action or by its input fields.
 | Tool | Actions and purpose |
 | --- | --- |
 | `rhost_exec` | Foreground shell execution with command, optional cwd, env, timeout and boot guard. |
-| `rhost_run` | `start`, `wait`, `watch`, `read`, `search`, `signal`, `list`. The local caller ledger resolves omitted Run identities and cursors where supported. |
+| `rhost_run` | `start`, `matrix`, `wait`, `watch`, `read`, `search`, `signal`, `list`. The local caller ledger resolves omitted Run identities and cursors where supported. |
 | `rhost_read` | Bounded reads by path or paths. Supports text, image, and auto detection. |
 | `rhost_edit` | `patch`, `write`, `changeset_apply`, `changeset_query`, `changeset_recover`. Read a file first for automatic CAS on writes and patches. |
 | `rhost_find` | Find under a root. Supply a pattern for literal text search. |
 | `rhost_term` | `create`, `list`, `exec`, `send`, `read`, `recover`, `close`. Read a screen snapshot or a raw byte range. |
 | `rhost_brief` | `brief` (default), `hosts`, `doctor`, `connection_status`. The hosts action omits host. |
-| `rhost_transfer` | `put` and `sync` use a local src and remote dst. `get` uses a remote src and local dst. |
+| `rhost_transfer` | `put` and `sync` use a local src and remote dst. `get` uses a remote src and local dst. `push` publishes a local directory as a pushed tree; `pull` fetches from a tree or Run. |
 | `rhost_admin` | `version` (no host), `helper_prepare`, `metadata`, `state_list`, `state_usage`, `state_prune`, `run_prune`, `changeset_prune`. Requires an admin or full profile. |
+
+Device Mode stays inside these eight tools: `rhost_transfer` adds `push` and
+`pull`, and `rhost_run` adds `matrix` plus an optional `tree` on `start`. No
+new top-level tools are added, so the core inventory stays under 20 KB.
 
 For example, call `rhost_read` with:
 
@@ -70,7 +74,7 @@ For example, call `rhost_read` with:
 {"host":"gpu","path":"~/work/project/config.toml","max_bytes":4096}
 ```
 
-Responses carry the schema-v7 result envelope in `structuredContent`.
+Responses carry the schema-v8 result envelope in `structuredContent`.
 Image bytes travel in native MCP image items. Their matching text and
 structured envelope contain metadata, including the media type and hash.
 Inspect completion and partial-result fields before retrying. A successful
@@ -87,7 +91,7 @@ when the workflow needs the native namespace initialized explicitly.
 
 ```bash
 rhost request --from - <<'EOF'
-{"schema_version":7,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
+{"schema_version":8,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 EOF
 ```
 

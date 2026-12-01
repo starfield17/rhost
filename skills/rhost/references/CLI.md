@@ -3,7 +3,7 @@
 The installed binary's `--help` output is the authoritative command and flag
 inventory: every command has its own page, and a flag that reaches a parser
 without reaching its page fails the test suite. All structured responses use
-schema v7 with top-level `schema_version`, `operation`, `ok`, `data`, and
+schema v8 with top-level `schema_version`, `operation`, `ok`, `data`, and
 `error`. Branch on `error.code`, never on English text; the full
 `error.code` → recovery table lives in
 [RECOVERY.md](RECOVERY.md). After installation, upgrade, or a flag mismatch,
@@ -205,7 +205,7 @@ unavailable. For file bytes, use `scp` only when the host supports SFTP or the
 required scp service, and inspect both source and destination after a failed
 transfer. A PTY is not a reliable byte-transfer channel.
 
-Direct OpenSSH output is terminal text and exit status, not a schema-v7 JSON
+Direct OpenSSH output is terminal text and exit status, not a schema-v8 JSON
 envelope. Do not infer rhost completion or cleanup evidence from a shell prompt.
 See [SAFETY.md](SAFETY.md) before replacing or deleting files this way.
 
@@ -253,6 +253,56 @@ by default. Parents must already exist. Entries run serially and later entries
 still run after a failure. A completed batch report has `ok:true` even when an
 entry failed: inspect `data.failed` and `data.items[].ok`/`error`; failed entries
 make the process exit 255. Inspect destinations before replaying any entries.
+
+## Device Mode
+
+Device Mode moves a working tree to hosts and runs it there without remote Git.
+
+```bash
+rhost push ./project gpu --json
+rhost push ./project gpu --name project --exclude '*.log' --json
+rhost push ./project gpu --name project --checksum --dry-run --json
+rhost push ./project gpu --no-gitignore --json
+rhost run --at project --hosts gpu,staging --command 'make check' --json
+rhost run matrix --at '<tree-hash>' --hosts gpu,staging --subdir build \
+  --detach --command 'make test' --json
+rhost run start gpu --at project --command 'make check' --json
+rhost pull gpu build/report.txt ./report.txt --at project --json
+rhost pull gpu . ./tree-copy --run '<run-id>' --dry-run --json
+```
+
+`push` enumerates the local directory (respecting `.gitignore` unless
+`--no-gitignore`, then caller `--exclude` patterns), hashes the content, and
+transfers named trees with `rsync` when both ends provide it. Other pushes use a deterministic POSIX
+`tar` stream over OpenSSH; `--checksum` asks rsync to compare
+content. It never invokes remote `git` and never transfers `.git/`. Symlinks
+and special files are skipped and counted in `skipped_symlinks`. A tree is
+content-addressed by default; `--name` selects a named tree, the only case
+where `--delete` prunes extraneous remote files. Re-pushing an unchanged hash
+reuses the remote copy and reports `reused: true`.
+
+Pushed trees live under `${XDG_STATE_HOME:-$HOME/.local/state}/rhost/trees/`,
+with metadata in sibling `.meta/` records outside the working directory. Local
+caller ledger entries are best-effort hints: deleting them never breaks `push`,
+`run --at` or `pull`; remote metadata is authoritative. `push` and `pull`
+accept `--timeout <dur>` for their transfer budget.
+
+`run --at <tree> --hosts h1,h2,...` (or the explicit `run matrix`) resolves the
+tree on every listed host before submitting any Run. It refuses the whole
+request with `TREE_NOT_FOUND` or `TREE_MISMATCH` instead of running on a
+subset. `--at` also works on single-host `run start`. See
+[RUNS.md](RUNS.md#run-matrix).
+
+`pull <host> <remote_rel_path> <local_dst>` copies back from a pushed tree
+(`--at`) or from a Run's `cwd` (`--run` with optional `--generation`), for one
+file or a directory. Exactly one anchor is required, and the relative path
+cannot escape it; `.` names the anchor directory itself. `--delete` prunes the
+local destination and is refused for `/` and `$HOME`. Preview with
+`--dry-run --delete` first.
+A Run anchor requires a helper that recorded its resolved working directory at launch.
+
+`push` and `pull` check local policy for the resolved path before transferring files, and
+`run matrix` checks policy on every target before dispatching to any.
 
 ## Tunnels and audit
 

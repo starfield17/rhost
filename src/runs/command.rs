@@ -4,6 +4,15 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 pub static FLAGS: &[FlagSpec] = &[
     JSON,
+    FlagSpec::value("at", true, "Use a pushed tree as the working directory"),
+    FlagSpec::value("hosts", true, "Comma-separated matrix hosts"),
+    FlagSpec::value(
+        "subdir",
+        true,
+        "Working directory relative to the pushed tree",
+    ),
+    FlagSpec::long("detach", "Start all matrix Runs without waiting"),
+    FlagSpec::long("no-wait", "Start all matrix Runs without waiting"),
     FlagSpec::value(
         "if-boot-id",
         true,
@@ -60,7 +69,29 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
     match (group, leaf) {
         ("request", _) => &["json", "from"],
         ("helper", _) => &["json", "if-boot-id"],
+        ("run", Some("matrix")) => &[
+            "json",
+            "at",
+            "hosts",
+            "subdir",
+            "detach",
+            "no-wait",
+            "command",
+            "argv-json",
+            "shell",
+            "login",
+            "inherit-env",
+            "env",
+            "deadline",
+            "containment",
+            "tag",
+            "ttl",
+            "timeout",
+            "max-bytes",
+        ],
         ("run", Some("start")) => &[
+            "at",
+            "subdir",
             "json",
             "if-boot-id",
             "generation",
@@ -139,7 +170,8 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
     let mut text = match group {
         "request" => "rhost request --from <file|->\n".to_owned(),
         "helper" => "rhost helper <prepare|status> <host>\n".to_owned(),
-        _ => "rhost run <start|poll|watch|wait|read|search|list|signal|prune> <host> [run_id] [flags]\n"
+        _ if leaf == Some("matrix") => "rhost run [matrix] --at <tree> --hosts <host,...> (--command <script> | --argv-json <argv>) [flags]\n".to_owned(),
+        _ => "rhost run <start|matrix|poll|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
             .to_owned(),
     };
     let allowed = allowed(group, leaf);
@@ -151,7 +183,7 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
     }
     text
 }
-fn milliseconds(raw: Option<&str>) -> Result<u64, String> {
+pub(crate) fn milliseconds(raw: Option<&str>) -> Result<u64, String> {
     match raw {
         None => Ok(0),
         Some(raw) => {
@@ -165,7 +197,19 @@ fn milliseconds(raw: Option<&str>) -> Result<u64, String> {
 pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
     let parsed = crate::cli::parse(argv, FLAGS);
     let help = parsed.as_ref().is_ok_and(|p| p.bool_flag("help"));
-    let help_text = self::help(group, parsed.as_ref().ok().and_then(|p| p.operand(0)));
+    let matrix = group == "run"
+        && parsed.as_ref().is_ok_and(|p| {
+            p.operand(0) == Some("matrix")
+                || p.operands.is_empty() && (p.value("hosts").is_some() || p.value("at").is_some())
+        });
+    let help_text = self::help(
+        group,
+        if matrix {
+            Some("matrix")
+        } else {
+            parsed.as_ref().ok().and_then(|p| p.operand(0))
+        },
+    );
     let stream = parsed.as_ref().is_ok_and(|p| p.bool_flag("stream"));
     let input = (|| {
         let p = parsed?;
@@ -175,7 +219,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
         if p.dash {
             return Err("arguments after -- are not accepted".into());
         }
-        let accepted = allowed(group, p.operand(0));
+        let accepted = allowed(group, if matrix { Some("matrix") } else { p.operand(0) });
         for flag in FLAGS {
             if p.occurrences(flag.name) > 0 && !accepted.contains(&flag.name) {
                 return Err(format!("--{} is not valid for this operation", flag.name));
@@ -188,6 +232,9 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                 return Err("request accepts --from and --json only".into());
             }
             return Ok(Input::File(p.value("from").unwrap_or("-").into()));
+        }
+        if matrix {
+            return matrix_document(&p);
         }
         let leaf = p.operand(0).ok_or("missing operation")?;
         let host = p.operand(1).ok_or("missing host")?;
@@ -210,27 +257,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                     if p.operands.len() != 2 {
                         return Err("run start accepts one host".into());
                     }
-                    let program = match (p.value("command"), p.value("argv-json")) {
-                        (Some(script), None) => {
-                            json!({"interpreter":p.value("shell").unwrap_or("/bin/sh"),"script":script,"login":p.bool_flag("login")})
-                        }
-                        (None, Some(argv)) => {
-                            json!({"argv":serde_json::from_str::<Value>(argv).map_err(|e|e.to_string())?})
-                        }
-                        _ => {
-                            return Err(
-                                "exactly one of --command and --argv-json is required".into()
-                            );
-                        }
-                    };
-                    let mut env = BTreeMap::new();
-                    for entry in p.all("env") {
-                        let (name, value) =
-                            entry.split_once('=').ok_or("--env requires KEY=VALUE")?;
-                        if env.insert(name.to_owned(), value.to_owned()).is_some() {
-                            return Err("duplicate environment name".into());
-                        }
-                    }
+                    let (program, environment) = program(&p)?;
                     if let Some(key) = p.value("key") {
                         params["key"] = json!(key);
                     }
@@ -240,9 +267,19 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                     if p.value("ttl").is_some() {
                         params["ttl_s"] = json!(milliseconds(p.value("ttl"))?.div_ceil(1000));
                     }
-                    params["cwd"] = json!(p.value("cwd").unwrap_or("~"));
+                    if let Some(tree) = p.value("at") {
+                        params["tree"] = tree.into();
+                        if let Some(cwd) = p.value("cwd") {
+                            params["cwd"] = cwd.into();
+                        }
+                    } else {
+                        params["cwd"] = json!(p.value("cwd").unwrap_or("~"));
+                    }
+                    if let Some(subdir) = p.value("subdir") {
+                        params["subdir"] = subdir.into();
+                    }
                     params["program"] = program;
-                    params["environment"] = json!({"inherit":true,"values":env});
+                    params["environment"] = environment;
                     params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
                     if let Some(mode) = p.value("containment") {
                         params["containment"] = json!(mode);
@@ -347,7 +384,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
             format!("run.{leaf}")
         };
         let mut document =
-            json!({"schema_version":7,"operation":operation,"host":host,"params":params});
+            json!({"schema_version":8,"operation":operation,"host":host,"params":params});
         if let Some(guard) = p.value("if-boot-id") {
             crate::domain::BootId::new(guard.to_string()).map_err(|e| e.to_string())?;
             document["if_boot_id"] = guard.into();
@@ -362,4 +399,69 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
         help,
         help_text,
     }
+}
+
+fn program(p: &crate::cli::Parsed) -> Result<(Value, Value), String> {
+    let program = match (p.value("command"), p.value("argv-json")) {
+        (Some(script), None) => {
+            json!({"interpreter":p.value("shell").unwrap_or("/bin/sh"),"script":script,"login":p.bool_flag("login")})
+        }
+        (None, Some(argv)) => {
+            json!({"argv":serde_json::from_str::<Value>(argv).map_err(|e|e.to_string())?})
+        }
+        _ => {
+            return Err("exactly one of --command and --argv-json is required".into());
+        }
+    };
+    let mut env = BTreeMap::new();
+    for entry in p.all("env") {
+        let (name, value) = entry.split_once('=').ok_or("--env requires KEY=VALUE")?;
+        if env.insert(name.to_owned(), value.to_owned()).is_some() {
+            return Err("duplicate environment name".into());
+        }
+    }
+
+    Ok((program, json!({"inherit":true,"values":env})))
+}
+
+fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
+    if p.operands.len() > 1 {
+        return Err("matrix expects hosts in --hosts".into());
+    }
+    let (program, environment) = program(p)?;
+    let mut params = json!({
+        "hosts":p.value("hosts").unwrap_or_default().split(',').collect::<Vec<_>>(),
+        "program":program,
+        "environment":environment,
+        "wait":!(p.bool_flag("no-wait") || p.bool_flag("detach"))
+    });
+    for (flag, key) in [
+        ("at", "tree"),
+        ("subdir", "subdir"),
+        ("tag", "idempotency_tag"),
+        ("containment", "containment"),
+    ] {
+        if let Some(value) = p.value(flag) {
+            params[key] = value.into();
+        }
+    }
+    for (flag, key) in [
+        ("deadline", "deadline_ms"),
+        ("timeout", "timeout_ms"),
+        ("ttl", "ttl_s"),
+    ] {
+        if let Some(value) = p.value(flag) {
+            let ms = milliseconds(Some(value))?;
+            params[key] = if flag == "ttl" { ms.div_ceil(1000) } else { ms }.into();
+        }
+    }
+    if let Some(value) = p.value("max-bytes") {
+        params["max_bytes"] = value
+            .parse::<u64>()
+            .map_err(|_| "invalid max-bytes")?
+            .into();
+    }
+    Ok(Input::Document(
+        json!({"schema_version":8,"operation":"run.matrix","params":params}).to_string(),
+    ))
 }

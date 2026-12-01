@@ -19,3 +19,6 @@ pub use identity::{
 };
 pub use mutation::MutationEvidence;
 pub use session::{PtyOutput, SessionExecOutcome, SessionFailure};
+
+mod tree;
+pub use tree::{TreeHash, TreeIdentityError, TreeName};

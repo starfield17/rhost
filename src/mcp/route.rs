@@ -3,6 +3,8 @@ use serde_json::{Map, Value};
 
 use super::fields::Fields;
 
+mod transfer;
+
 pub(super) struct Routed {
     pub operation: String,
     pub arguments: Value,
@@ -45,7 +47,7 @@ pub(super) fn route(tool: &str, arguments: Value) -> Result<Routed, String> {
         "rhost_find" => find(&mut fields),
         "rhost_term" => term(&mut fields),
         "rhost_brief" => brief(&mut fields),
-        "rhost_transfer" => transfer(&mut fields),
+        "rhost_transfer" => transfer::route(&mut fields),
         "rhost_admin" => admin(&mut fields),
         _ => Err(format!("unknown tool {tool}")),
     }
@@ -62,6 +64,28 @@ fn exec(fields: &mut Fields) -> Result<Routed, String> {
 
 fn run(fields: &mut Fields) -> Result<Routed, String> {
     let action = fields.required_string("action")?;
+    if action == "matrix" {
+        let mut params = Map::new();
+        fields.take_into(
+            &mut params,
+            &[
+                "hosts",
+                "tree",
+                "program",
+                "environment",
+                "deadline_ms",
+                "containment",
+                "idempotency_tag",
+                "ttl_s",
+                "subdir",
+                "timeout_ms",
+                "max_bytes",
+                "wait",
+            ],
+        );
+        fields.finish()?;
+        return Ok(local("run.matrix", params));
+    }
     let host = fields.required_string("host")?;
     let boot = fields.string("if_boot_id")?;
     let mut params = Map::new();
@@ -74,6 +98,8 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                     "key",
                     "expires_unix",
                     "cwd",
+                    "tree",
+                    "subdir",
                     "program",
                     "environment",
                     "stdin_base64",
@@ -156,7 +182,9 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
             "run.list"
         }
         _ => {
-            return Err("action must be start, wait, watch, read, search, signal, or list".into());
+            return Err(
+                "action must be start, matrix, wait, watch, read, search, signal, or list".into(),
+            );
         }
     };
     fields.finish()?;
@@ -401,27 +429,6 @@ fn brief(fields: &mut Fields) -> Result<Routed, String> {
         }
         _ => Err("action must be brief, hosts, doctor, or connection_status".into()),
     }
-}
-
-fn transfer(fields: &mut Fields) -> Result<Routed, String> {
-    let action = fields.required_string("action")?;
-    let host = fields.required_string("host")?;
-    let operation = match action.as_str() {
-        "put" => "fs.put",
-        "get" => "fs.get",
-        "sync" => "fs.sync",
-        _ => return Err("action must be put, get, or sync".into()),
-    };
-    let mut params = Map::new();
-    let fields_for: &[&str] = match action.as_str() {
-        "put" => &["src", "dst", "checksum", "mkdir_parents"],
-        "get" => &["src", "dst", "checksum"],
-        "sync" => &["src", "dst", "delete", "dry_run", "checksum"],
-        _ => return Err("action must be put, get, or sync".into()),
-    };
-    fields.take_into(&mut params, fields_for);
-    fields.finish()?;
-    Ok(targeted(operation, host, params, None))
 }
 
 fn admin(fields: &mut Fields) -> Result<Routed, String> {
