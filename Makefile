@@ -116,6 +116,12 @@ test-live-fs:
 	@test -n "$(RHOST_BIN)" || (echo "set RHOST_BIN to an explicit binary" >&2; exit 1)
 	cargo test --locked --features live-tests --test live 'files::' -- --nocapture --test-threads=1
 
+.PHONY: test-live-device
+test-live-device:
+	@test -n "$(RHOST_TEST_HOST)" || (echo "set RHOST_TEST_HOST=<user>@<host>" >&2; exit 1)
+	@test -n "$(RHOST_BIN)" || (echo "set RHOST_BIN to an explicit binary" >&2; exit 1)
+	cargo test --locked --features live-tests --test live 'device::' -- --nocapture --test-threads=1
+
 .PHONY: test-live-tools test-live-tunnel test-live-audit
 test-live-tools: test-live-fs test-live-tunnel test-live-audit
 test-live-tunnel:

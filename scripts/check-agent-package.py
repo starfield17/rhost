@@ -85,11 +85,11 @@ def main() -> int:
         fail("CLI.md persistence window differs from CONTROL_PERSIST")
     if f"ControlPersist={persist}" not in cli:
         fail("CLI.md persistence window differs from CONTROL_PERSIST")
-    schema = json.loads((ROOT / "schemas/result-v7.schema.json").read_text())
-    request = json.loads((ROOT / "schemas/request-v7.schema.json").read_text())
+    schema = json.loads((ROOT / "schemas/result-v8.schema.json").read_text())
+    request = json.loads((ROOT / "schemas/request-v8.schema.json").read_text())
     for document in (schema, request):
-        if document["properties"]["schema_version"].get("const") != 7:
-            fail("packaged request and result validators must use schema 7")
+        if document["properties"]["schema_version"].get("const") != 8:
+            fail("packaged request and result validators must use schema 8")
     enums = []
     def walk(node: object) -> None:
         if isinstance(node, dict):

@@ -10,6 +10,8 @@
 mod audit;
 #[path = "live/batch_b.rs"]
 mod batch_b;
+#[path = "live/device.rs"]
+mod device;
 #[path = "live/exec.rs"]
 mod exec;
 #[path = "live/files.rs"]

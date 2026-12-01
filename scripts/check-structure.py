@@ -112,7 +112,8 @@ ALLOWED = {
     # exception is doctor -> connection, which reports the shared master DTO.
     "exec": {"audit", "cli", "domain", "policy", "remote", "shell", "signals", "stdio",
              "transport", "wire"},
-    "request": {"brief", "policy", "shell", "cli", "domain", "files", "helper", "remote", "runs", "signals", "transport", "wire", "hosts", "doctor", "connection", "session"},
+    "device": {"base64", "config", "domain", "policy", "remote", "transport", "shell", "random", "cli", "wire", "runs"},
+    "request": {"device", "brief", "policy", "shell", "cli", "domain", "files", "helper", "remote", "runs", "signals", "transport", "wire", "hosts", "doctor", "connection", "session"},
     "mcp": {"request", "transport", "signals"},
     "runs": {"policy", "caller", "random", "domain", "cli", "helper", "remote", "transport", "base64", "shell", "signals"},
     "hosts": {"cli", "host", "wire"},
@@ -125,7 +126,7 @@ ALLOWED = {
     "tunnel": {"policy", "audit", "cli", "config", "helper", "remote", "transport", "wire"},
 
     # The composition root may depend on every capability; it holds no behavior.
-    "dispatch": {"brief", "audit", "cli", "connection", "doctor", "exec", "files", "hosts",
+    "dispatch": {"device", "brief", "audit", "cli", "connection", "doctor", "exec", "files", "hosts",
                  "session", "signals", "transport", "tunnel", "wire", "runs", "request", "mcp"},
     "main": {"dispatch", "signals", "transport"},
 }

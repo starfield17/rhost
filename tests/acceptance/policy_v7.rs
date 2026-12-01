@@ -23,7 +23,7 @@ fn policy_denies_before_cli_request_and_mcp_spawn_ssh() -> Result<(), String> {
 
     let (_, cli) = envelope(&harness, &["exec", "gpu", "-c", "printf denied", "--json"])?;
     denied(&cli);
-    let request = json!({"schema_version":7,"operation":"run.start","host":"gpu","params":{"program":{"argv":["printf","denied"]}}});
+    let request = json!({"schema_version":8,"operation":"run.start","host":"gpu","params":{"program":{"argv":["printf","denied"]}}});
     harness.write("request.json", &request.to_string(), None)?;
     let (_, structured) = envelope(&harness, &["request", "--from", "request.json", "--json"])?;
     denied(&structured);
@@ -72,7 +72,7 @@ deny_commands = ["printf *blocked"]
         )?;
         denied(&result);
     }
-    let valid = json!({"schema_version":7,"operation":"run.start","host":"gpu","params":{"cwd":"~/work","program":{"argv":["printf","anything","blocked"]}}});
+    let valid = json!({"schema_version":8,"operation":"run.start","host":"gpu","params":{"cwd":"~/work","program":{"argv":["printf","anything","blocked"]}}});
     harness.write("request.json", &valid.to_string(), None)?;
     let (_, result) = envelope(&harness, &["request", "--from", "request.json", "--json"])?;
     denied(&result);

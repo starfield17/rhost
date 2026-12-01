@@ -13,6 +13,7 @@ ADAPTERS = {
     "session::surface", "files::command", "files::run", "files::render",
     "files::surface", "files::native_cli", "runs::command", "request::cli",
     "tunnel::command", "tunnel::run", "tunnel::render", "brief::command", "brief::run",
+    "device::command", "device::run", "device::render",
 }
 
 

@@ -7,9 +7,14 @@ fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Erro
     assert_eq!(cases.len(), 38);
     for (name, raw, projection) in [
         (
-            "active v7 schema",
-            include_str!("../schemas/result-v7.schema.json"),
+            "active v8 schema",
+            include_str!("../schemas/result-v8.schema.json"),
             None,
+        ),
+        (
+            "frozen v7 validator",
+            include_str!("../schemas/compat/result-v7-v7.0.0.schema.json"),
+            Some(7),
         ),
         (
             "frozen v6 validator",
@@ -33,7 +38,8 @@ fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Erro
                 }
                 // v7 raw session reads may carry `mode`, which older closed
                 // envelopes do not define.
-                if case["operation"] == "session.read"
+                if version < 7
+                    && case["operation"] == "session.read"
                     && let Some(data) = case["data"].as_object_mut()
                 {
                     data.remove("mode");
@@ -159,7 +165,7 @@ fn schema4_preserves_published_legacy_payload_acceptance() -> Result<(), Box<dyn
 fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dyn std::error::Error>>
 {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../schemas/result-v7.schema.json"))?;
+        serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
 
     let mut covered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -170,7 +176,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     }
 
     let fixtures: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("fixtures/result-v7-valid.json"))?;
+        serde_json::from_str(include_str!("fixtures/result-v8-valid.json"))?;
     for fixture in &fixtures {
         let name = fixture["name"].as_str().unwrap_or("<unnamed>");
         let result = &fixture["result"];
@@ -287,4 +293,25 @@ fn published_v5_schemas_and_fixtures_are_immutable() -> Result<(), Box<dyn std::
         assert!(validator.is_valid(&row["result"]), "{row}");
     }
     Ok(())
+}
+
+#[test]
+fn frozen_v7_schemas_are_immutable() {
+    use sha2::{Digest, Sha256};
+    for (bytes, expected) in [
+        (
+            include_bytes!("../schemas/compat/request-v7-v7.0.0.schema.json").as_slice(),
+            "9ed91f96449272dc6f8716fb2599f3d53f6dc66264de3f7eccc2a4ded832545d",
+        ),
+        (
+            include_bytes!("../schemas/compat/result-v7-v7.0.0.schema.json").as_slice(),
+            "d17c430d2d3b0c04b04fd709495f4056851a7750ddcb36182ea1d2683b981a62",
+        ),
+    ] {
+        let actual: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(actual, expected);
+    }
 }

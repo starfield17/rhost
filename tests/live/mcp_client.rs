@@ -86,7 +86,7 @@ impl Mcp {
         let response = self.answer(id)?;
         let value = response["result"]["structuredContent"].clone();
         let schema: Value =
-            serde_json::from_str(include_str!("../../schemas/result-v7.schema.json"))
+            serde_json::from_str(include_str!("../../schemas/result-v8.schema.json"))
                 .map_err(|e| e.to_string())?;
         assert!(
             jsonschema::validator_for(&schema)

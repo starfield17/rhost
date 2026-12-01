@@ -10,6 +10,7 @@ const TOOLS: &[(&str, &[&str])] = &[
         "rhost_run",
         &[
             "run.start",
+            "run.matrix",
             "run.wait",
             "run.watch",
             "run.read",
@@ -46,7 +47,10 @@ const TOOLS: &[(&str, &[&str])] = &[
         "rhost_brief",
         &["host.brief", "hosts", "doctor", "connection.status"],
     ),
-    ("rhost_transfer", &["fs.put", "fs.get", "fs.sync"]),
+    (
+        "rhost_transfer",
+        &["fs.put", "fs.get", "fs.sync", "device.push", "device.pull"],
+    ),
     (
         "rhost_admin",
         &[
@@ -80,9 +84,9 @@ fn input(tool: &str) -> Value {
 #[test]
 fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
 -> Result<(), Box<dyn std::error::Error>> {
-    let result: Value = serde_json::from_str(include_str!("../schemas/result-v7.schema.json"))?;
+    let result: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
     let fixtures: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/result-v7-valid.json"))?;
+        serde_json::from_str(include_str!("../tests/fixtures/result-v8-valid.json"))?;
     let full = jsonschema::validator_for(&result)?;
     let mut bytes = 0;
     for (tool, operations) in TOOLS {
@@ -115,7 +119,7 @@ fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
             assert!(!validator.is_valid(&extra), "{tool}: {operation}");
         }
         assert!(!validator.is_valid(
-            &json!({"schema_version":7,"operation":"unrelated","ok":false,"data":null,"error":null})
+            &json!({"schema_version":8,"operation":"unrelated","ok":false,"data":null,"error":null})
         ));
     }
     assert!(bytes < 20 * 1024, "advertised schemas occupy {bytes} bytes");
@@ -142,10 +146,12 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"start","program":{"argv":["/bin/true"]}}),
                 json!({"host":"gpu","action":"watch","run_id":key,"wait_ms":1}),
                 json!({"host":"gpu","action":"list"}),
+                json!({"action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
             ],
             vec![
                 json!({"host":"gpu"}),
                 json!({"host":"gpu","action":"poll"}),
+                json!({"host":"gpu","action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"watch","run_id":"bad"}),
             ],
         ),
@@ -208,10 +214,15 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
         ),
         (
             "rhost_transfer",
-            vec![json!({"host":"gpu","action":"put","src":"/tmp/a","dst":"/tmp/b"})],
+            vec![
+                json!({"host":"gpu","action":"put","src":"/tmp/a","dst":"/tmp/b"}),
+                json!({"host":"gpu","action":"push","local_path":"project"}),
+                json!({"host":"gpu","action":"pull","local_path":"report","remote_rel_path":"report","tree":"project"}),
+            ],
             vec![
                 json!({"host":"gpu","action":"put","src":"/tmp/a"}),
                 json!({"host":"gpu","action":"copy","src":"/tmp/a","dst":"/tmp/b"}),
+                json!({"host":"gpu","action":"pull","local_path":"report","remote_rel_path":"report"}),
             ],
         ),
         (
