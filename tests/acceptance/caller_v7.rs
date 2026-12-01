@@ -119,25 +119,37 @@ fn wait_timeout_preserves_snapshot_and_run_can_finish() -> Result<(), String> {
     crate::hosts::local_host(&h)?;
     let state = h.path("remote-state");
     let h = h.env("RHOST_REMOTE_STATE", &state.to_string_lossy());
+    let cwd = h.path("");
+    let cwd = cwd.to_str().ok_or("fixture path")?;
+    // Keep the Run active until the timeout snapshot has been checked.
+    // Bound the fixture's lifetime in case an assertion fails.
+    let command = "attempt=0
+    while [ \"$attempt\" -lt 300 ] && [ -d \"$PWD\" ]; do
+        if [ -e finish ]; then exit 14; fi
+        attempt=$((attempt + 1))
+        sleep 0.1
+    done
+    exit 1";
     let (_, launched) = envelope(
         &h,
         &[
             "run",
             "start",
             "gpu",
+            "--cwd",
+            cwd,
             "--command",
-            "sleep 2; exit 14",
+            command,
             "--json",
         ],
     )?;
     let id = launched["data"]["run"]["run_id"].as_str().ok_or("run id")?;
-    let (outcome, expired) = envelope(
-        &h,
-        &["run", "wait", "gpu", id, "--timeout", "400ms", "--json"],
-    )?;
+    let (outcome, expired) =
+        envelope(&h, &["run", "wait", "gpu", id, "--timeout", "3s", "--json"])?;
     assert_eq!(outcome.status, 124, "{expired}");
     assert_eq!(expired["error"]["code"], "REMOTE_COMMAND_TIMEOUT");
-    assert_eq!(expired["data"]["run"]["run_id"], id);
+    assert_eq!(expired["data"]["run"]["run_id"], id, "{expired}");
+    h.write("finish", "", None)?;
     let (outcome, done) = envelope(
         &h,
         &["run", "wait", "gpu", id, "--timeout", "10s", "--json"],

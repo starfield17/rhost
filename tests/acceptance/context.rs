@@ -1,6 +1,7 @@
 //! Shared delivery evidence for bounded, recoverable observations.
 use crate::{hosts, mcp::Mcp, remote_fs_support::create, support::Harness};
 use serde_json::json;
+use std::time::{Duration, Instant};
 #[test]
 fn file_pages_recover_long_lines_and_pending_matches() -> Result<(), String> {
     let h = Harness::open("context-file-pages")?;
@@ -81,14 +82,24 @@ fn retained_utf8_fragment_has_an_executable_binary_continuation() -> Result<(), 
     let key = format!("{expiry}-{}", "e".repeat(64));
     let started = m.call(3, "rhost_run", json!({"action":"start","host":"gpu","generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sh","-c","head -c 67108863 /dev/zero | tr '\\0' x; printf '€'"]},"environment":{"inherit":false,"values":{}},"wait_ms":3000}))?;
     assert_eq!(started["ok"], true, "{started}");
-    let watched = m.call(
-        4,
-        "rhost_run",
-        json!({"action":"watch","host":"gpu","generation":generation,"run_id":key,"wait_ms":3000}),
-    )?;
+    // The retained-byte boundary matters here, independent of runner throughput.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut id = 4;
+    let watched = loop {
+        let watched = m.call(
+            id,
+            "rhost_run",
+            json!({"action":"watch","host":"gpu","generation":generation,"run_id":key,"wait_ms":3000}),
+        )?;
+        id += 1;
+        assert_eq!(watched["ok"], true, "{watched}");
+        if watched["data"]["run"]["status"] != "running" || Instant::now() >= deadline {
+            break watched;
+        }
+    };
     assert_eq!(watched["data"]["run"]["status"], "exited", "{watched}");
     let page = m.call(
-        5,
+        id,
         "rhost_run",
         json!({"action":"read","host":"gpu","generation":generation,"run_id":key,"stream":"stdout"}),
     )?;
@@ -100,7 +111,7 @@ fn retained_utf8_fragment_has_an_executable_binary_continuation() -> Result<(), 
     let mut last_args = coverage["next_request"]["params"].clone();
     last_args["action"] = "read".into();
     last_args["host"] = "gpu".into();
-    let last = m.call(6, "rhost_run", last_args)?;
+    let last = m.call(id + 1, "rhost_run", last_args)?;
     assert_eq!(last["ok"], true, "{last}");
     assert_eq!(last["data"]["output"]["content"], "4g==");
     assert_eq!(last["data"]["output"]["coverage"]["more"], false);
