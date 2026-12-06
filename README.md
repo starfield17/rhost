@@ -114,6 +114,7 @@ EOF
 - [Context-bounded observation (v5.3.0)](docs/architecture/context-v530.md)
 - [Request schema v8](schemas/request-v8.schema.json) and [Result schema v8](schemas/result-v8.schema.json)
 - [Agent skill](skills/rhost/SKILL.md)
+- [Glama MCP server listing](https://glama.ai/mcp/servers/starfield17/rhost)
 - [Contributor rules](AGENTS.md) and [Maintenance policy](docs/MAINTENANCE.md)
 
 ```bash
