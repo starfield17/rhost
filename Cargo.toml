@@ -1,6 +1,6 @@
 [package]
 name = "rhost"
-version = "7.1.1"
+version = "7.1.2"
 edition = "2024"
 rust-version = "1.88.0"
 license = "BSD-3-Clause"
