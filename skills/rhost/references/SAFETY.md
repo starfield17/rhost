@@ -1,132 +1,52 @@
-# Safety, authority, and local audit
+# Safety, authority, and local policy
 
-rhost has exactly the permissions of the configured OpenSSH identity. It is not
-a sandbox, privilege broker, SSH replacement, or remote package manager.
+`rhost` runs with the exact permissions of your OpenSSH identity. It is not a sandbox, privilege broker, SSH replacement, or remote package manager.
 
-## Credentials and command boundaries
+## Secrets, trust, and shell boundaries
 
-Do not put secrets in command text, command files, `--env`, `session send`
-arguments, or local audit metadata. Prefer a secret source already present on the
-remote host or a trusted interactive input channel. Quoting ends at the local
-shell boundary: inspect the complete local argv before destructive work.
+- **Never put secrets** in `--command`, `--command-file`, `--env`, `session send` arguments, or audit metadata. Read secrets from a protected file already on the remote host or pass them over a trusted interactive channel.
+- **Check local shell quoting** before destructive work—anything outside `--command '...'` runs locally before `rhost` sees it.
+- **Never weaken OpenSSH trust**: do not disable host-key checking or persist keys/passwords. Investigate any host-key change before reconnecting (`RHOST_SSH_LOG_LEVEL=VERBOSE` only increases diagnostics).
 
-Never weaken host-key verification or persist SSH keys/passwords. If a host key
-changes, investigate before reconnecting. `RHOST_SSH_LOG_LEVEL=VERBOSE` changes
-diagnostic verbosity only.
+## File safety and destructive syncs
 
-## Files
-
-- Preview destructive sync or mirror with `--dry-run --delete`, then remove only
-  `--dry-run` to apply the same operands and options. Sync deletes remotely;
-  mirror deletes locally.
-- Delete is refused for broad destinations such as a whole home or top-level
-  directory. There is no override flag.
-- `fs write` may create a missing regular file. Replacement and every patch use
-  compare-and-swap with a freshly observed SHA-256.
-- Missing parents are created only with `--parents`; writes do not traverse a
-  symlink and replacement is same-directory and atomic.
-- Foreground transfer interruption can leave partial effects. Inspect both ends
-  before retrying.
-
-Direct `ssh` and `scp` on a minimal host use OpenSSH's authentication and host-key
-policy, but do not add rhost's hash-guarded compare-and-swap, atomic replacement,
-symlink refusal, or destructive-sync destination checks. Inspect the exact path
-and current content before a mutation, and verify the result afterward. If the
-task requires those guarantees, report that the required rhost operation is
-unavailable rather than recreating it with an unguarded shell command.
+- **Preview destructive syncs first**: run `fs sync` or `fs mirror` with `--dry-run --delete`, inspect the diff, then remove only `--dry-run`. (`sync` deletes remotely; `mirror` deletes locally.)
+- **Broad targets are refused**: `--delete` refuses broad roots like `/` or `$HOME` with no override flag.
+- **Native edits are compare-and-swap**: `fs write` (without `--create`) and `fs patch` require an observed whole-file SHA-256, refuse symlinks anywhere in the path, create parents only with `--parents`, and replace atomically within the target directory.
+- **Direct `ssh`/`scp` fallback has none of these guards**: if you fall back to raw OpenSSH on a minimal host, inspect paths/contents beforehand and verify afterward. If a task strictly requires CAS/symlink/delete protection, report that the `rhost` operation is unavailable instead of faking it with shell commands.
+- **Interrupted transfers**: a failed `put`/`get`/`sync`/`mirror` can leave partial bytes; inspect both sides before retrying.
 
 ## Pushed trees and multi-host runs
 
-- `push` never runs remote `git` and never transfers `.git/`. Pushed working
-  directories stay free of rhost files: metadata is kept in sibling `.meta/`
-  records outside the tree. Do not move or edit that metadata by hand.
-- `push --delete` prunes extraneous files only inside a named tree root; it
-  never removes anything outside the managed tree and has no override.
-- `pull --delete` prunes the local destination and is refused for `/` and
-  `$HOME`. Preview with `--dry-run --delete`, then remove only `--dry-run`.
-- Local policy gates `push` and `pull` before transferring files, including read-only host
-  rules. A matrix run checks policy on every target before dispatching to any
-  host; the first refusal is `POLICY_DENIED` with `not_submitted`.
-- Matrix preflight resolves the tree on every listed host before starting any
-  Run. Missing or disagreeing tree metadata refuses the whole request
-  (`TREE_NOT_FOUND`, `TREE_MISMATCH`) rather than running on a subset. Do not
-  delete remote tree metadata to make a preflight pass.
+- `push` never invokes remote `git` and never transfers `.git/`. Pushed working trees stay clean; metadata lives in sibling `.meta/` files outside the tree (do not edit or delete `.meta/` by hand).
+- `push --delete` prunes extraneous files strictly inside a named tree root and nowhere else.
+- `pull --delete` prunes the local destination and refuses `/` and `$HOME`—always preview with `--dry-run --delete` first.
+- Local policy gates `push`, `pull`, and every target host of `run matrix` before any dispatch (first violation refuses the whole request with `POLICY_DENIED`, `not_submitted`).
+- `run matrix` resolves the tree across every host before launching any Run: missing or conflicting hashes refuse everything (`TREE_NOT_FOUND`, `TREE_MISMATCH`) rather than running on a subset.
 
 ## Sessions and tunnels
 
-Session writers share a remote lock. Do not bypass `SESSION_BUSY` or
-`SESSION_UNHEALTHY` by typing a second command into an owned pane. Recover sends
-an interrupt; it never guesses an exit command for a REPL.
+- Do not bypass `SESSION_BUSY` or `SESSION_UNHEALTHY` by forcing input into a locked pane. `session recover` sends an interrupt and never guesses a REPL exit command.
+- Tunnels bind loopback by default. `--allow-exposure` opens the listener to other machines—confirm bind address and network scope before using it. Closing a tunnel affects only its dedicated master/worker ID.
 
-Tunnels bind loopback by default. `--allow-exposure` deliberately permits other
-machines to reach a listener, so confirm the bind side and network exposure.
-Closing a tunnel affects only its dedicated OpenSSH master and canonical ID.
+## Privilege (`sudo`) and remote dependencies
 
-## Privilege and dependencies
+- `rhost` never installs remote packages or guesses which package owns a binary. Check with `command -V <tool>` and the host's package manager (`dpkg -S`, `rpm -qf`, `brew --prefix`) via `exec`.
+- Do not expect a `sudo` timestamp to survive between `rhost exec` calls (each call is a fresh non-TTY `bash -lc` session). Remote `sudoers` `secure_path` also strips user `PATH` entries (Homebrew, Conda, Cargo)—use full binary paths or `sudo env PATH="$PATH" <tool>`.
+- Group multi-step privileged tasks into one `--command-file` or a `session`. Non-interactive passwords go over stdin (`sudo -S`); interactive passwords belong in a direct OpenSSH PTY (`ssh -t <host> 'sudo ...'`), never in `session send`, CLI args, `--env`, or temp files.
+- After changing packages, login shells, or account groups, keep an independent recovery SSH session open, re-verify binary resolution in both ordinary-user and `sudo`/service contexts, run `rhost doctor <host> --fresh`, and run `rhost connection reset <host>` so subsequent calls pick up the updated auth/environment snapshot.
 
-rhost never installs a missing remote dependency and never infers which package
-supplies a tool: ask the host with `command -V <tool>` and the host's own package
-manager (`dpkg -S`, `rpm -qf`, `brew --prefix`, ...), run through `exec`.
+## State directories and audit logs
 
-Do not rely on a `sudo` timestamp surviving across rhost calls. Each invocation is
-its own submission in a new session under `bash -lc`, so a cache granted to an earlier call
-does not survive when the remote sudo configuration uses `tty_tickets`. Remote `secure_path` in `/etc/sudoers` also resets
-`PATH` to minimal system directories, stripping user `PATH` additions like Homebrew,
-Conda, or Cargo; invoke privileged commands with full binary paths or configure
-`sudo env PATH="$PATH"`. For multi-step privileged tasks, group commands into a
-single script via `--command-file`, or use an `rhost session`. When `sudo` requires
-a password non-interactively, pass it via stdin (`sudo -S`). When `sudo` needs an
-interactive password, use OpenSSH's own PTY — `ssh -t <host> 'sudo ...'` —
-and never pass the password through a session `send`, a command argument, an
-environment flag, or a temporary plaintext file.
-
-Establish the intended user or privilege context before changing packages or
-login behavior, preserve an independent recovery connection, and verify through a
-new SSH connection. Packages and login-shell changes can move which binary a name
-resolves to, so re-verify resolution in the ordinary-user context and again in the
-real `sudo`/service context before trusting a long-running step.
-
-After any account-state change, run `doctor --fresh` to see what the new login
-resolves to, then `connection reset` to retire the old authentication snapshot so
-the next call re-authenticates rather than reusing stale state.
-
-## State and audit
-
-Remote v4 state resolves as
-`${RHOST_REMOTE_STATE:-$HOME/.local/state/rhost/v4}`. It holds session records and
-short-lived exec pid evidence; it is separate from v3 state. Local v4 state is
-under `${RHOST_STATE_DIR:-<platform-state-root>}/v4`, including `audit.jsonl` and
-tunnel records. Do not put either state root in a repository. The local caller
-ledger is optional for pushed trees. Deleting it leaves
-`push`, `run --at` and `pull` available because remote tree metadata is authoritative.
-
-The audit trail is bounded and fail-open. It records operation metadata and a
-bounded command summary, never environment maps, file contents, or send payloads.
-That omission is not a secrecy guarantee because process arguments remain
-observable. `RHOST_AUDIT=0` disables new audit writes.
-
-## Native state and recoverable operations
-
-Native helper state defaults to `~/.local/state/rhost/v5`; an explicit
-`RHOST_REMOTE_STATE` selects its root. Legacy foreground/session state continues
-under v4 by default. Do not restore or replace a native namespace and assume
-its previous generation or deduplication history remains valid.
-
-Run cancellation ends observation; stopping execution uses an explicit signal
-or submitted remote deadline. Session cancellation does not itself send a pane
-key, but its submitted timeout is not revoked. Unknown input/effects need
-inspection before retry, including when switching CLI/MCP.
-
-Changeset recovery touches only named files and checks their versions. It does
-not provide workspace snapshots, Git management, globally atomic visibility or
-automatic validation/rollback. Prune explicitly ends eligible retained recovery.
+- **v4 state** (foreground exec pid evidence, sessions, tunnels, audit): remote `${RHOST_REMOTE_STATE:-$HOME/.local/state/rhost/v4}`, local `${RHOST_STATE_DIR:-<platform-state-root>}/v4`.
+- **v5 native helper state** (Runs, changesets, search collections): remote `${RHOST_REMOTE_STATE:-$HOME/.local/state/rhost/v5}`. Replacing or restoring a v5 namespace invalidates old deduplication history.
+- **Local caller ledger**: best-effort cache only; deleting it never breaks `push`, `run --at`, or `pull` because remote `.meta/` is authoritative. Never commit state roots into a repository.
+- **Audit log (`audit.jsonl`)**: local, bounded, fail-open (`RHOST_AUDIT=0` disables writes). Records operation metadata and a bounded command summary—never env maps, file contents, or `session send` payloads (note: remote process argv can still be visible to OS observers).
+- **Cancellation boundaries**: canceling a Run observer never kills the Run (use `run signal` or `--deadline`); canceling a session observer never sends a key, though a submitted `session exec` timeout is not revoked. Changeset recovery covers named files only (no workspace snapshot or auto-rollback).
 
 ## Local policy
 
-Set `RHOST_POLICY` to a policy file or place it at
-`$XDG_CONFIG_HOME/rhost/policy.toml` (default `~/.config/rhost/policy.toml`).
-An explicitly named missing file or malformed policy returns `CONFIG_INVALID`.
-With no default file, operations are permitted.
+Configure client-side fail-closed guardrails via `RHOST_POLICY` or `$XDG_CONFIG_HOME/rhost/policy.toml` (default `~/.config/rhost/policy.toml`). Missing an explicitly set `RHOST_POLICY` or having malformed TOML fails with `CONFIG_INVALID`; with no default file, all operations are allowed.
 
 ```toml
 [defaults]
@@ -138,13 +58,9 @@ read_only = true
 allow_paths = ["~/work/review"]
 ```
 
-Exact and matching wildcard host rules merge with defaults. Read-only flags
-are OR-ed. Denials are combined and win over an allow path. A host allow list
-replaces the default allow list. Paths are compared lexically by component
-before SSH. Command checks match literals or `*` patterns against command text
-or joined Run argv. These local checks cannot enforce filesystem symlink or
-shell semantics. Enforce security boundaries with remote account permissions.
+Rule resolution:
 
-For a refusal, inspect `POLICY_DENIED` and `error.recovery`. It reports stage
-`policy` and submission `not_submitted`. The policy applies to CLI,
-structured requests and all MCP profiles.
+- Exact and wildcard host blocks merge with `[defaults]`.
+- `read_only` flags are OR-ed. `deny_*` lists union and always beat `allow_paths`; a host's `allow_paths` replaces `[defaults].allow_paths`.
+- Paths match lexically by component before SSH; commands match literals or `*` globs against command text or joined Run argv. (Local checks cannot see remote symlinks or shell expansion—enforce real security with remote account permissions.)
+- Refusals return `POLICY_DENIED` (`stage: "policy"`, `submission: "not_submitted"`) across CLI, JSON requests, and all MCP profiles.

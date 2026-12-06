@@ -1,82 +1,47 @@
 # rhost CLI reference
 
-The installed binary's `--help` output is the authoritative command and flag
-inventory: every command has its own page, and a flag that reaches a parser
-without reaching its page fails the test suite. All structured responses use
-schema v8 with top-level `schema_version`, `operation`, `ok`, `data`, and
-`error`. Branch on `error.code`, never on English text; the full
-`error.code` → recovery table lives in
-[RECOVERY.md](RECOVERY.md). After installation, upgrade, or a flag mismatch,
-check `rhost version --json` and `rhost <command> --help`: a symlinked skill and
-the installed binary can drift apart. Request help without `--json`;
-`--help --json` is a `USAGE_ERROR`, not a structured command inventory.
+The installed binary's `--help` is the source of truth for commands and flags (request help without `--json`; `--help --json` is a `USAGE_ERROR`). All `--json` responses use schema v8 (`schema_version`, `operation`, `ok`, `data`, `error`). Branch on `error.code`, never English text—see [RECOVERY.md](RECOVERY.md). After upgrading or hitting a flag mismatch, check `rhost version --json` and `rhost <command> --help`, since a symlinked skill can drift from the binary.
 
 ## Host brief
+
+Start an unfamiliar session with `brief` to inspect OS/hardware facts, tool availability, active Runs/sessions/changesets, and remote `~/.config/rhost/AGENTS.md` instructions (read-only; never installs the helper):
 
 ```bash
 rhost brief gpu --json
 rhost brief gpu --refresh --max-instructions-bytes 4096
 ```
 
-Static facts are reused for the same boot unless refresh is requested. Every
-call queries active Runs, sessions and changesets and reads bounded UTF-8
-instructions from the remote `~/.config/rhost/AGENTS.md` when it is a regular
-file. The instruction default is 8192 bytes and the maximum is 32768.
+Static facts are cached per remote `boot_id` unless `--refresh` is passed. Remote instructions default to 8192 bytes (max 32768).
 
 ## Foreground execution
 
+Use `rhost exec` for short one-off commands, read-only system probes, stdin pipes, or live streaming output. For remote file edits use [`rhost fs`](FILES.md); for long/disconnect-sensitive jobs use [`rhost run`](RUNS.md).
+
 ```bash
-rhost exec <host> --command '<shell-program>'
-rhost exec <host> --command-file ./inspect.sh
-rhost exec <host> --cwd '<remote-directory>' --env KEY=value --command '<shell-program>'
-rhost exec <host> --json --timeout 30s --command '<shell-program>'
-rhost exec <host> --json --stream --command-file ./inspect.sh
-rhost exec <host> --fresh --command '<shell-program>'
+rhost exec gpu --command '<shell-program>'
+rhost exec gpu --command-file ./inspect.sh
+rhost exec gpu --cwd '<remote-dir>' --env KEY=value --command '<shell-program>'
+rhost exec gpu --json --timeout 30s --command '<shell-program>'
+rhost exec gpu --json --stream --command-file ./inspect.sh
+rhost exec gpu --fresh --command '<shell-program>'
 ```
 
-Supply exactly one non-empty program through `--command` (`-c`) or a regular,
-non-empty `--command-file` of at most 64 KiB. The file is command text, not a
-remote file or a secret container. Human mode forwards stdin and streams stdout
-and stderr. JSON mode captures both streams separately; `--stream` additionally
-mirrors live remote output to local stderr so stdout remains one JSON document.
+How `exec` works:
 
-There is no default exec deadline. JSON capture defaults to 1 MiB per stream;
-`--max-output-bytes 0` removes the capture limit. A truncation flag means the
-captured text is incomplete even though `bytes` reports all observed source
-bytes.
+- **One program per call**: pass either `--command` (`-c`) or a regular local `--command-file` (<= 64 KiB; `-` and process substitution are not supported). Never leave `;`, pipes, or redirections outside the quoted `--command` string, or your local shell will eat them.
+- **Streams & budgets**: human mode forwards stdin and streams stdout/stderr. JSON mode captures both streams separately (1 MiB/stream default; `--max-output-bytes 0` lifts the cap); `--stream` mirrors live output to local stderr while keeping stdout a single JSON document. There is no default `exec` deadline.
+- **Remote shell environment**: bootstraps via `/bin/sh` into non-interactive `bash -lc` in a new session (`setsid` or Perl `POSIX::setsid`). `--fresh` opens a new SSH connection, not a clean `PATH`. `rhost` never guesses package names—probe with `command -V <tool>` and the host's package manager.
+- **Key JSON fields**:
+  - `data.execution.status`: `completed`, `unknown`, or `not_started` (`exit_code` only when `completed`)
+  - `data.output`: `kind == "streams"` with `stdout` and `stderr` (`content`, `bytes`, `truncated`; `bytes` counts all observed source bytes even when truncated)
+  - `data.cleanup.status`: `not_attempted`, `confirmed_stopped`, or `unconfirmed`
+  - `data.cancel_signal`: set when local SIGINT/SIGTERM stopped the call
 
-The SSH command crosses the target account's configured shell. A `/bin/sh`
-bootstrap starts `bash -lc` in a new session using `setsid` or Perl's
-`POSIX::setsid`. `doctor` reports whether the `setsid` executable is
-available on the Bash login PATH. The program inherits that login environment
-and runs non-interactively. `--fresh` selects a new SSH
-connection, not a clean `PATH`. rhost does not infer which package a tool belongs to: ask the host with
-`command -V <tool>` and the host's own package manager, run through `exec`.
+Do not conflate `REMOTE_COMMAND_TIMEOUT` (the managed remote process group exceeded its deadline and may have already produced side effects) with `TRANSFER_FAILED` (a local `scp`/`rsync` failure).
 
-A `;`, pipe or redirection left *outside* the quoted `--command` value is
-consumed by your local shell before rhost runs anything; rhost cannot detect it.
-Keep the whole program inside the value, or use `--command-file`, which sends the
-file's text as one program without creating any remote script.
+### Multi-line probes and local scripts
 
-For `exec`, read:
-
-- `data.execution.status`: `completed`, `unknown`, or `not_started`;
-- `data.execution.exit_code`: present only for completed execution;
-- `data.output.kind == "streams"`, then `stdout` and `stderr` objects containing
-  `content`, `bytes`, and `truncated`;
-- `data.cleanup.status`: `not_attempted`, `confirmed_stopped`, or `unconfirmed`;
-- `data.cancel_signal` when local SIGINT or SIGTERM ended the invocation.
-
-A `REMOTE_COMMAND_TIMEOUT` is the *managed* command exceeding its deadline: the
-wrapper's matched process group is the thing that may have been stopped, and the
-command may already have had effects. `TRANSFER_FAILED` is different: it is a
-local `scp`/`rsync` failure after a transfer was attempted, so the tool's own
-diagnostic and the real destination are the evidence. Do not conflate them.
-
-### Small scripts and exploration
-
-`--command` accepts literal newlines. For simple quoting, a short set of
-independent read-only probes can be one program:
+`--command` accepts literal newlines, which works cleanly for independent read-only probes (note: later lines still run if an earlier probe fails, and the exit code is the last command's):
 
 ```bash
 rhost exec gpu --command '
@@ -86,77 +51,37 @@ df -h
 '
 ```
 
-Each probe above runs even if an earlier one fails; the shell exit status is
-that of the last command. Use explicit checks when later work depends on an
-earlier result. Do not combine steps whose next command requires interpreting
-the previous output.
-
-When nesting quotes or adding branches becomes awkward, write an ordinary local
-script such as `inspect.sh` and pass its path:
+When quoting gets nested or branching gets non-trivial, put the script in a local file and run `--command-file` (stdin stays free for the remote program; no remote script file is created):
 
 ```bash
 rhost exec gpu --json --stream --command-file ./inspect.sh > result.json
 jq -r '.data.output.stdout.content' result.json
 ```
 
-The file supplies program text while stdin remains available to the remote
-program. `--command-file -` and process substitution are not supported: this
-operand must be a regular local file. No persistent session is needed just to
-run a script. JSON string escaping is decoded by `jq -r`; pretty-printing the
-envelope alone does not turn captured text into multiple readable lines.
+### Privileged execution (`sudo`)
 
-### Privileged execution (`sudo`) and environment
+Each `rhost exec` runs in its own non-TTY `bash -lc` session:
 
-Exec runs in its own session under non-interactive `bash -lc`.
-Executing commands with `sudo` across rhost calls has specific constraints:
-
-- Sudo timestamp caching (`timestamp_timeout`) does not survive across separate
-  rhost calls when the remote sudo configuration uses `tty_tickets`. Each `rhost exec` is an independent non-tty session.
-- `secure_path` in `/etc/sudoers` resets `PATH` to system directories
-  (`/usr/bin:/bin:/usr/sbin:/sbin`), stripping user `PATH` additions like Homebrew
-  (`/opt/homebrew/bin`), Conda/Mamba environments, or Cargo. Invoke tools by full path
-  (e.g., `sudo /usr/bin/apt-get update`) or pass `sudo env PATH="$PATH" <tool>`.
-- For multi-step privileged tasks, group them in a single script via `--command-file`,
-  or execute them within an `rhost session`.
-- If password input is required non-interactively, use `sudo -S` with stdin. Never
-  put passwords into command text, arguments, or environment variables. For interactive
-  password entry, use direct OpenSSH with a PTY: `ssh -t <host> 'sudo ...'`.
+- **No `sudo` timestamp caching across calls** when the remote host uses `tty_tickets`.
+- **`secure_path` strips user `PATH`** (Homebrew, Conda, Cargo). Call privileged tools by full path (`sudo /usr/bin/apt-get update`) or via `sudo env PATH="$PATH" <tool>`.
+- **Multi-step privileged work**: group it into one `--command-file` or run it inside an [`rhost session`](SESSIONS.md).
+- **Passwords**: non-interactive input uses `sudo -S` on stdin; interactive entry uses direct OpenSSH with a PTY (`ssh -t <host> 'sudo ...'`). Never put passwords in commands, args, or `--env`.
 
 ### Recoverable background work
 
-Use native Runs for builds/tests and work that must survive CLI exit. Their
-caller-owned expiring keys, separate output logs and durable completion remove
-the need for manually managed PID files. `--wait` does not stop the process;
-`--deadline` and `run signal` are explicit controls. See [RUNS.md](RUNS.md).
-An external scheduler remains appropriate for scheduled/restarted services.
+For builds, tests, or installs that must survive CLI exit or disconnects, use [`rhost run`](RUNS.md) instead of manually juggling `nohup`/PID files. Use an external scheduler for recurring or auto-restarted services.
 
-## Hosts and diagnosis
+## Hosts, connections, and diagnosis
 
 ```bash
-rhost hosts --json
-rhost connection status <host> --json
-rhost doctor <host> --fresh --json
-rhost connection reset <host> --json
+rhost hosts --json                      # lists ~/.ssh/config aliases locally (no network)
+rhost connection status gpu --json      # checks ControlMaster state
+rhost doctor gpu --json                 # probes shell capabilities and connection reuse
+rhost doctor gpu --fresh --json         # tests an independent new SSH handshake
+rhost connection reset gpu --json       # stops shared master accepting new channels
 ```
 
-`hosts` reads client configuration without contacting a host. `doctor --timeout
-0` uses its default 60-second probe budget. `connection reset` stops a shared
-master accepting new channels; already accepted channels continue. `--fresh`
-uses no shared ControlMaster state.
-
-Default budgets, for callers who do not name a deadline:
-
-- `doctor`: 60 s probe.
-- transfers (`fs put`/`get`/`sync`/`mirror` and each `fs batch` item): 5 minutes
-  per item — the batch budget is per entry, not for the whole list.
-- file helpers (`fs read`/`write`/`patch`): 60 s.
-- `session create`: 60 s; other session operations (`list`, `exec`, `send`,
-  `read`, `recover`, `close`): 30 s, except `exec`, whose 60 s covers the command.
-
-`doctor --timeout 0` and an omitted `--timeout` both select these defaults.
-
-For a frequently used target, an optional entry in `~/.ssh/config` avoids
-repeating the login and hostname:
+`rhost` uses OpenSSH `ControlMaster=auto` and `ControlPersist=15m` (15-minute persistence). An empty `hosts` list does not stop you from targeting `user@example-host` directly; adding a `Host` block in `~/.ssh/config` is optional convenience.
 
 ```sshconfig
 Host gpu
@@ -164,78 +89,53 @@ Host gpu
     User user
 ```
 
-Then use `rhost exec gpu --command 'uname -a'`. `hosts` enumerates existing SSH
-configuration aliases; an empty list does not prevent using `user@example-host`
-directly. rhost does not maintain a separate alias registry.
+To diagnose slow repeated calls, check `connection status` and `doctor <host> --json` (look at `data.connection_reused`, `data.master_status`, `data.capabilities`, `data.capability_paths`, `data.state_dir`). Save `doctor --fresh` for testing a brand-new connection.
 
-Ordinary calls use OpenSSH `ControlMaster=auto` and `ControlPersist=15m` (15-minute persistence).
-To investigate slow repeated calls, inspect `connection status` and run
-`doctor <host> --json` to obtain reuse evidence. Reserve `doctor --fresh` for
-testing an independent connection. Elapsed time alone cannot distinguish a
-new handshake from remote login-shell startup or command execution costs.
+Default operation budgets (when `--timeout` is omitted or `0`):
 
-Useful paths include `data.hosts[]`, `data.complete`, `data.warnings[]`,
-`data.capabilities`, `data.capability_paths`, `data.state_dir`,
-`data.connection.master_status`, `data.connection_reused`, `data.master_status`,
-and `data.control_path`. `data.capability_paths` uses the same keys as
-`data.capabilities` and gives the path this execution environment resolves each
-tool to — the same `command -v` answer a real run would get — or `null` when the
-tool is absent. A failed probe reports both maps empty.
+| Operation | Default budget |
+| --- | --- |
+| `doctor` | 60 s |
+| `fs put`/`get`/`sync`/`mirror`, each `fs batch` entry | 5 min (per entry) |
+| `fs read`/`write`/`patch` | 60 s |
+| `session create`, `session exec` | 60 s |
+| `session list`/`send`/`read`/`recover`/`close` | 30 s |
 
 ## Direct OpenSSH on a minimal host
 
-If a host lacks a dependency for the requested rhost operation, an agent with a
-local command tool can use the system OpenSSH client. These commands run on the
-local machine; they do not invoke `rhost exec` or its remote bash wrapper:
+If a target lacks dependencies needed by `rhost` (e.g., no `bash`), fall back directly to local OpenSSH tools:
 
 ```bash
 ssh user@example-host 'sh -c "uname -a"'
-ssh user@example-host                    # run this in a local PTY for an interactive login
+ssh user@example-host                    # interactive login in a local PTY (use -tt if needed)
 scp ./local-file user@example-host:/path/to/file
 scp user@example-host:/path/to/file ./local-file
 ```
 
-Prefer one-shot SSH commands when the next step does not need a live shell. For
-interactive exploration, allocate a local PTY and keep the SSH process open;
-the login uses the target account's shell, which may be `sh` or `ash`. If remote
-PTY allocation must be forced, use `ssh -tt user@example-host`. The ordinary
-remote shell state ends with that SSH connection; this is not a durable
-`rhost session`. `rhost session attach` remains
-unavailable. For file bytes, use `scp` only when the host supports SFTP or the
-required scp service, and inspect both source and destination after a failed
-transfer. A PTY is not a reliable byte-transfer channel.
-
-Direct OpenSSH output is terminal text and exit status, not a schema-v8 JSON
-envelope. Do not infer rhost completion or cleanup evidence from a shell prompt.
-See [SAFETY.md](SAFETY.md) before replacing or deleting files this way.
+Direct `ssh`/`scp` gives raw terminal text (no schema-v8 JSON, no CAS editing, no durable `rhost session`, and a PTY is never a reliable byte-transfer channel). Inspect source/destination before mutations and check [SAFETY.md](SAFETY.md).
 
 ## Sessions
 
-For terminal lifecycle, REPL interaction, byte cursors and timeout semantics,
-read [SESSIONS.md](SESSIONS.md). `session attach` remains refused.
+See [SESSIONS.md](SESSIONS.md) for persistent `tmux` terminals, REPL interaction, screen snapshots, and byte cursors (`session attach` is refused with `USAGE_ERROR`).
 
-## Files
+## Files: copy, sync, mirror, and batch
 
-Read [FILES.md](FILES.md) for native reads, CAS editing, search/read-many and
-named changeset recovery. File copies and directory transfers remain CLI-only:
+For native file reading, searching, CAS editing, and changesets, see [FILES.md](FILES.md). Whole-file copies and directory syncs are CLI commands backed by `scp`/`rsync`:
 
 ```bash
-rhost fs put <host> ./local '<remote-path>' [--parents] [--resume] [--checksum]
-rhost fs get <host> '<remote-path>' ./local [--resume] [--checksum]
-rhost fs sync <host> ./directory '<remote-directory>' --dry-run --json
-rhost fs mirror <host> '<remote-directory>' ./directory --dry-run --json
+rhost fs put gpu ./local-file '~/remote-file' [--parents] [--resume] [--checksum]
+rhost fs get gpu '~/remote-file' ./local-file [--resume] [--checksum]
+rhost fs sync gpu ./local-dir '~/remote-dir' --dry-run --json
+rhost fs mirror gpu '~/remote-dir' ./local-dir --dry-run --json
 ```
 
-Quote a leading `~` so the local shell does not expand it. Plain put/get use
-scp; resume or checksum uses rsync. Sync/mirror accept repeated `--exclude`,
-`--checksum`, `--delete`, `--dry-run`, and a deadline. Exclude patterns are
-source-relative. With `--delete`, sync prunes remotely and mirror prunes locally.
-Preview with `--dry-run --delete`, then remove only `--dry-run` to apply.
+- Quote leading `~`. Plain `put`/`get` use `scp`; `--resume` or `--checksum` switches to `rsync`.
+- `sync` pushes local → remote; `mirror` pulls remote → local. Both accept repeated `--exclude` (source-relative), `--checksum`, `--delete`, `--dry-run`, and `--timeout`.
+- **Always preview destructive sync/mirror first**: run `--dry-run --delete`, inspect the plan, then drop only `--dry-run`.
 
 ### Batch manifest
 
-Save this JSON array as `copies.json`. Local operands are resolved on the local
-machine; remote operands belong to the host passed to `fs batch`:
+Run a serial list of transfers from a local JSON manifest (`copies.json`; local operands resolve locally, remote operands resolve on the target host):
 
 ```json
 [
@@ -248,77 +148,42 @@ machine; remote operands belong to the host passed to `fs batch`:
 rhost fs batch gpu --manifest ./copies.json --json
 ```
 
-Each entry accepts optional boolean `resume` and `checksum` fields, both false
-by default. Parents must already exist. Entries run serially and later entries
-still run after a failure. A completed batch report has `ok:true` even when an
-entry failed: inspect `data.failed` and `data.items[].ok`/`error`; failed entries
-make the process exit 255. Inspect destinations before replaying any entries.
+Each entry supports optional `resume` and `checksum` booleans (default `false`); parent directories must exist. Entries execute serially and continue past failures. A finished batch reports top-level `ok: true` even when items fail—check `data.failed` and `data.items[].ok`/`error` (the process exits `255` if any item failed).
 
 ## Device Mode
 
-Device Mode moves a working tree to hosts and runs it there without remote Git.
+Ship a local working tree to remote hosts, run against it, and pull outputs back—with zero remote Git usage:
 
 ```bash
 rhost push ./project gpu --json
 rhost push ./project gpu --name project --exclude '*.log' --json
 rhost push ./project gpu --name project --checksum --dry-run --json
 rhost push ./project gpu --no-gitignore --json
+
 rhost run --at project --hosts gpu,staging --command 'make check' --json
-rhost run matrix --at '<tree-hash>' --hosts gpu,staging --subdir build \
-  --detach --command 'make test' --json
+rhost run matrix --at '<tree-hash>' --hosts gpu,staging --subdir build --detach --command 'make test' --json
 rhost run start gpu --at project --command 'make check' --json
+
 rhost pull gpu build/report.txt ./report.txt --at project --json
 rhost pull gpu . ./tree-copy --run '<run-id>' --dry-run --json
 ```
 
-`push` enumerates the local directory (respecting `.gitignore` unless
-`--no-gitignore`, then caller `--exclude` patterns), hashes the content, and
-transfers named trees with `rsync` when both ends provide it. Other pushes use a deterministic POSIX
-`tar` stream over OpenSSH; `--checksum` asks rsync to compare
-content. It never invokes remote `git` and never transfers `.git/`. Symlinks
-and special files are skipped and counted in `skipped_symlinks`. A tree is
-content-addressed by default; `--name` selects a named tree, the only case
-where `--delete` prunes extraneous remote files. Re-pushing an unchanged hash
-reuses the remote copy and reports `reused: true`.
-
-Pushed trees live under `${XDG_STATE_HOME:-$HOME/.local/state}/rhost/trees/`,
-with metadata in sibling `.meta/` records outside the working directory. Local
-caller ledger entries are best-effort hints: deleting them never breaks `push`,
-`run --at` or `pull`; remote metadata is authoritative. `push` and `pull`
-accept `--timeout <dur>` for their transfer budget.
-
-`run --at <tree> --hosts h1,h2,...` (or the explicit `run matrix`) resolves the
-tree on every listed host before submitting any Run. It refuses the whole
-request with `TREE_NOT_FOUND` or `TREE_MISMATCH` instead of running on a
-subset. `--at` also works on single-host `run start`. See
-[RUNS.md](RUNS.md#run-matrix).
-
-`pull <host> <remote_rel_path> <local_dst>` copies back from a pushed tree
-(`--at`) or from a Run's `cwd` (`--run` with optional `--generation`), for one
-file or a directory. Exactly one anchor is required, and the relative path
-cannot escape it; `.` names the anchor directory itself. `--delete` prunes the
-local destination and is refused for `/` and `$HOME`. Preview with
-`--dry-run --delete` first.
-A Run anchor requires a helper that recorded its resolved working directory at launch.
-
-`push` and `pull` check local policy for the resolved path before transferring files, and
-`run matrix` checks policy on every target before dispatching to any.
+- **`push`**: walks the local directory (respecting `.gitignore` unless `--no-gitignore`, then `--exclude`), computes a deterministic `tree_hash`, skips `.git/` and symlinks (`skipped_symlinks`), and stores trees under `${XDG_STATE_HOME:-$HOME/.local/state}/rhost/trees/` with sibling `.meta/` records (zero dotfiles inside the working tree). Uses `rsync` for named trees when available on both sides, otherwise a deterministic POSIX `tar` stream over OpenSSH. Content-addressed pushes skip transfer and report `reused: true` on matching hash; `--delete` is valid only with `--name`.
+- **`run --at` / `run matrix`**: pins the tree hash across all hosts before starting any Run (refuses with `TREE_NOT_FOUND` or `TREE_MISMATCH` on drift). See [RUNS.md](RUNS.md#run-matrix).
+- **`pull`**: fetches a single file or directory relative to `--at <tree>` or `--run <run-id>` (`.` means the anchor root; path traversal outside the anchor is rejected; `--run` requires a helper that recorded the Run's resolved `cwd`). `--delete` prunes locally and refuses `/` and `$HOME`—preview with `--dry-run --delete` first.
+- Remote `.meta/` is authoritative (deleting the local caller ledger never breaks `push`, `run --at`, or `pull`). Local policy gates `push`, `pull`, and every host in `run matrix` before dispatch.
 
 ## Tunnels and audit
 
 ```bash
-rhost tunnel open <host> --kind local --listen localhost:8080 --destination localhost:8000 --json
-rhost tunnel open <host> --kind socks --listen localhost:1080 --mode helper --json
+rhost tunnel open gpu --kind local --listen localhost:8080 --destination localhost:8000 --json
+rhost tunnel open gpu --kind socks --listen localhost:1080 --mode helper --json
 rhost tunnel list --json
 rhost tunnel close <tunnel-id> --json
-rhost audit --json --limit 20 --host <host>
+rhost audit --json --limit 20 --host gpu
 ```
 
-Tunnels bind loopback unless `--allow-exposure` is explicit. `--mode` selects
-`ssh` (default) or `helper` (`local` and `socks` over the RH02 helper multiplex
-channel). Keep `data.tunnel_id`; list entries use `data.tunnels[].tunnel_id`.
-`master_alive` records whether the dedicated master or helper worker answered
-its control check. OpenSSH tunnel results report
-`destination_evidence: "unknown"`; helper tunnels update `destination_evidence`
-from observed destination connects (`unknown`, `reachable`, or `refused`). Audit
-is local, bounded, and fail-open. Set `RHOST_AUDIT=0` to disable it.
+- Tunnels bind loopback by default (`--allow-exposure` explicitly exposes them).
+- `--mode ssh` (default) uses a dedicated OpenSSH master (`destination_evidence: "unknown"`); `--mode helper` forwards `local`/`socks` over the RH02 helper channel and reports observed `destination_evidence` (`unknown`, `reachable`, or `refused`).
+- `master_alive` checks liveness; track `data.tunnel_id` (`data.tunnels[].tunnel_id` in `list`).
+- Local audit logging is bounded and fail-open (`RHOST_AUDIT=0` disables writes).

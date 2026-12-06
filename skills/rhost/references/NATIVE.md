@@ -1,71 +1,66 @@
-# Native interface and helper preparation
+# Native helper channels and preparation policies
 
-Read the guide for the operation in front of you:
+The standalone C99 helper powers native file operations (`fs read`/`write`/`patch`/`find`/`search`/`read-many`/`changeset`), recoverable Runs, and `--mode helper` tunnels. It is completely independent of the `bash`/`tmux` session path and never requires remote Python or `tmux`.
 
-- [RUNS.md](RUNS.md): recoverable execution, keys, deadlines and output cursors.
-- [FILES.md](FILES.md): native file observations, CAS and named recovery.
-- [MCP.md](MCP.md): stdio setup and structured requests.
-- [SESSIONS.md](SESSIONS.md): persistent interactive terminals.
+For day-to-day usage, open the guide for your task instead:
 
-The native C99 helper owns file and Run primitives. It is separate from the
-bash/tmux session implementation. `helper prepare` creates or validates a
-namespace and returns its generation/time/identity; `helper status` is read-only
-and refuses an absent namespace. Doctor reports command presence separately.
+- [FILES.md](FILES.md) — reading, searching, CAS editing, changesets, state retention
+- [RUNS.md](RUNS.md) — recoverable execution, tags, deadlines, log cursors, `run matrix`
+- [MCP.md](MCP.md) — `rhost mcp` setup, profiles, structured requests
+- [SESSIONS.md](SESSIONS.md) — persistent interactive `tmux` terminals
 
-## Helper channels
+## How preparation works by default
 
-The helper supports RH01 single-shot calls and verified RH02 sessions over
-non-PTY OpenSSH. RH02 verifies the loaded image and probe at channel startup.
-It reads each complete frame before dispatch and puts the request ID on its
-replies. MCP reuses a channel for compatible Run and bounded file operations
-on the same target with the same boot guard. The channel lives within the MCP
-process. Detached Run monitors and retained records survive its exit.
+You normally never need to invoke `helper prepare` manually—the first `fs` or `run` call sets up the private helper cache automatically:
+
+1. Reuse a verified compatible binary already in the private remote cache.
+2. Otherwise compile embedded C99 sources using an existing remote `cc`.
+3. Otherwise download the version-matched static musl Linux release binary and verify its HTTPS SHA-256 sidecar.
+
+`rhost` never auto-installs compilers, SDKs, or remote packages. Bootstrap requires only SSH's shell plus basic POSIX tools (`sh`, `uname`, `id`, `stat`, `cat`, `chmod`, `mktemp`, `rm`).
+
+Use `rhost helper prepare <host> --json` only when you want an explicit namespace setup (returns `generation`, `remote_time_unix`, `boot_id`, and helper SHA); `rhost helper status <host> --json` is read-only and refuses an absent namespace. (`rhost doctor` checks shell tools separately.)
+
+## Helper channels (RH01 and RH02)
+
+- **RH01**: single-shot request/reply frame over non-PTY OpenSSH.
+- **RH02**: multiplexed channel over non-PTY OpenSSH that verifies the loaded helper image at startup and tags replies by request ID. `rhost mcp` reuses an RH02 channel across compatible Run and bounded file calls for the same target and boot guard. The channel lives only inside the local MCP process; detached Run monitors and remote records survive its exit.
 
 ## Preparation policies
 
-`rhost_brief` checks existing namespace readiness. Use `rhost_admin` with
-`action: "helper_prepare"` for explicit setup, or allow `rhost_run` start
-to prepare when its omitted generation requires it.
+Use environment variables when air-gapped networks, read-only filesystems, or strict artifact pinning apply. Explicit configurations fail closed—they never silently fall back to automatic compilation or downloads.
 
+### Policy toggles
 
-An explicit `RHOST_HELPER_BIN` selects exact local bytes. Alternatively,
-`RHOST_HELPER_CC`, `RHOST_HELPER_SYSROOT`, `RHOST_HELPER_BUILTINS` and
-`RHOST_HELPER_LD` select a fixed local LLVM/musl build for the observed Linux
-architecture. Invalid/failed explicit configuration refuses without fallback.
-Automatic preparation tries existing remote C99 `cc` and then a SHA-pinned
-static Linux release binary. No packages or toolchains are automatically installed.
+| Variable | Effect |
+| --- | --- |
+| `RHOST_NO_UPLOAD=1` | Reuse an existing cached helper only; forbid uploading a new binary. |
+| `RHOST_NO_SOURCE_BUILD=1` | Disable remote C99 compilation via `cc`. |
+| `RHOST_NO_DOWNLOAD=1` | Disable downloading GitHub Release helper binaries. |
+| `RHOST_HELPER_CACHE_DIR` | Override the private remote helper cache root. |
+| `RHOST_REMOTE_STATE` | Override the native helper state root (useful when the helper lives on a read-only filesystem). |
+| `RHOST_TARGET_ABI` | Override inferred `uname` ABI (e.g. `linux-aarch64`, `linux-x86_64`, `linux-armv7-eabihf`); must match the helper's compiled ABI. |
 
-`RHOST_HELPER_PACK_DIR` takes precedence over a supplied binary or compiler.
-It selects an exact offline artifact by target ABI and the client's helper
-source digest. Put a `manifest.json` in the pack root with this structure.
+### Offline helper packs (`RHOST_HELPER_PACK_DIR`)
+
+Takes precedence over a supplied binary or compiler, and works with both `RHOST_NO_SOURCE_BUILD=1` and `RHOST_NO_DOWNLOAD=1`. Selects an exact binary by `(target, source_digest)`.
+
+Place `manifest.json` in the pack root:
 
 ```json
 {"helpers":[{"target":"linux-aarch64","source_digest":"<source_digest>","binary_sha256":"<binary_sha256>"}]}
 ```
 
-Use full lowercase SHA-256 values and one entry per target and source pair.
-Under `<target>/<source_digest>/<binary_sha256>/`, store `rhost-helper` and
-`rhost-helper.sha256`. The sidecar contains the binary digest, two spaces, and
-`rhost-helper`. The manifest, sidecar and bytes must agree. A pack works with
-both build and download disabled. Without a fixed path, preparation still
-uploads the image to the private remote cache when needed.
+Under `<target>/<source_digest>/<binary_sha256>/`, store `rhost-helper` and `rhost-helper.sha256` (lowercase 64-hex digest, two spaces, `rhost-helper`). The manifest, sidecar, and binary bytes must all match.
 
-`RHOST_TARGET_ABI` selects the userspace ABI explicitly, for example
-`linux-aarch64`, `linux-x86_64`, or `linux-armv7-eabihf`. The observed OS
-and the helper's compiled ABI must match. Without it, rhost infers the
-target from `uname`.
+### Explicit local binary or cross-compiler
 
-`RHOST_REMOTE_HELPER_PATH` selects an existing executable on the remote
-host and bypasses the helper cache. Use an absolute or remote-home-relative
-path with no symlinks. The file must be regular, executable, owned by root or
-the SSH account, and unwritable by group or others. Set `RHOST_HELPER_SHA256`
-to pin its bytes. A configured pack also supplies a pin, and both pins must
-agree when supplied. A pin requires a remote `sha256sum`, `sha256`, or
-`shasum` command. Use a separately writable `RHOST_REMOTE_STATE` for native
-state when the executable is on a read-only filesystem.
+- **`RHOST_HELPER_BIN`**: uploads an exact local helper binary (verified by full SHA-256).
+- **Configured LLVM/musl cross-build**: set `RHOST_HELPER_CC`, `RHOST_HELPER_SYSROOT`, `RHOST_HELPER_BUILTINS`, and `RHOST_HELPER_LD` to build locally for the observed Linux target. Any invalid or failed build refuses without fallback.
 
-`RHOST_NO_UPLOAD` permits reuse of an existing helper. `RHOST_NO_SOURCE_BUILD`
-disables remote source builds; `RHOST_NO_DOWNLOAD` disables release downloads.
-`RHOST_HELPER_CACHE_DIR` chooses a private cache root. Neither the native helper
-nor its operations require remote Python/tmux. Bootstrap still needs SSH's shell
-and ordinary `sh`, `uname`, `id`, `stat`, `cat`, `chmod`, `mktemp` and `rm` tools.
+### Pre-installed remote helper (`RHOST_REMOTE_HELPER_PATH`)
+
+Bypasses cache installation and runs an existing executable already on the remote host (absolute or `~`-relative path, zero symlinks in ancestry, regular executable file owned by `root` or the SSH account, unwritable by group/others):
+
+- Set `RHOST_HELPER_SHA256` (or pair with a pack) to pin its bytes before execution; requires remote `sha256sum`, `sha256`, or `shasum`.
+- Pair with a writable `RHOST_REMOTE_STATE` if the helper binary resides on a read-only mount.

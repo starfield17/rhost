@@ -1,93 +1,81 @@
 # MCP setup and structured requests
 
-The local `rhost mcp` process serves stdio MCP and launches system OpenSSH for
-remote operations. The MCP client owns this local process; remote files, Run
-monitors and tmux own persistent work.
+`rhost mcp` runs a local stdio MCP server that dispatches remote operations over system OpenSSH. Your MCP client owns the local server process; remote files, per-Run monitors, and `tmux` own everything persistent.
 
 ## Connect a client
 
-Install the CLI first. Its process needs the intended OpenSSH configuration,
-trusted host keys and authentication agent. A GUI launcher can have a different
-PATH or `SSH_AUTH_SOCK` from your terminal; use an absolute executable path when
-resolution differs. Establish OpenSSH trust/authentication beforehand: rhost
-does not prompt for credentials or disable host-key checking.
+Install the `rhost` CLI first and confirm OpenSSH auth/host keys work—`rhost` never prompts for credentials or disables host-key verification. If a GUI client has a different `PATH` or `SSH_AUTH_SOCK` than your shell, configure the absolute path to `rhost`.
 
-The portable launch definition is:
+Portable stdio launch config:
 
 ```json
 {"command":"rhost","args":["mcp"]}
 ```
 
-For Codex, register and inspect the server:
+**Codex CLI** (`~/.codex/config.toml` or project `.codex/config.toml`):
 
 ```bash
 codex mcp add rhost -- rhost mcp
 codex mcp list
 ```
 
-Equivalent Codex configuration:
-
 ```toml
 [mcp_servers.rhost]
 command = "rhost"
 args = ["mcp"]
+tool_timeout_sec = 360  # keep larger than your longest wait/observation timeout
 ```
 
-For Claude Code, local scope applies to the current project for the current user:
+**Claude Code** (project-local scope):
 
 ```bash
 claude mcp add --transport stdio --scope local rhost -- rhost mcp
 claude mcp get rhost
 ```
 
-See official [Codex configuration](https://developers.openai.com/codex/mcp) and
-[Claude Code configuration](https://code.claude.com/docs/en/mcp) for locations
-and scopes. These registration commands write configuration when the user runs
-them. Installing the skill/plugin does not register MCP automatically; preserve
-unrelated client settings.
+See [Codex MCP configuration](https://developers.openai.com/codex/mcp) and [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp) for scopes and client-side tool search. Installing the skill/plugin does not auto-register MCP.
 
 ## Discover and call tools
 
-Use the connected server's tool list. The default `core` profile exposes eight
-tools under 20 KB of serialized tool inventory. Arguments are flat and each
-tool selects an operation by action or by its input fields.
+The default `--profile core` exposes **eight flat-argument tools** (< 20 KB serialized inventory). Each tool routes by `action` or input fields:
 
-| Tool | Actions and purpose |
+| Tool | Actions & purpose |
 | --- | --- |
-| `rhost_exec` | Foreground shell execution with command, optional cwd, env, timeout and boot guard. |
-| `rhost_run` | `start`, `matrix`, `wait`, `watch`, `read`, `search`, `signal`, `list`. The local caller ledger resolves omitted Run identities and cursors where supported. |
-| `rhost_read` | Bounded reads by path or paths. Supports text, image, and auto detection. |
-| `rhost_edit` | `patch`, `write`, `changeset_apply`, `changeset_query`, `changeset_recover`. Read a file first for automatic CAS on writes and patches. |
-| `rhost_find` | Find under a root. Supply a pattern for literal text search. |
-| `rhost_term` | `create`, `list`, `exec`, `send`, `read`, `recover`, `close`. Read a screen snapshot or a raw byte range. |
-| `rhost_brief` | `brief` (default), `hosts`, `doctor`, `connection_status`. The hosts action omits host. |
-| `rhost_transfer` | `put` and `sync` use a local src and remote dst. `get` uses a remote src and local dst. `push` publishes a local directory as a pushed tree; `pull` fetches from a tree or Run. |
-| `rhost_admin` | `version` (no host), `helper_prepare`, `metadata`, `state_list`, `state_usage`, `state_prune`, `run_prune`, `changeset_prune`. Requires an admin or full profile. |
+| `rhost_brief` | `brief` (default), `hosts` (no `host`), `doctor`, `connection_status`. Start here on unfamiliar hosts. |
+| `rhost_read` | Bounded file reads by `path` or `paths`. Supports `text`, `image`, and `auto` detection. |
+| `rhost_edit` | `patch`, `write`, `changeset_apply`, `changeset_query`, `changeset_recover`. Auto-uses last observed hash for CAS. |
+| `rhost_find` | Find regular files under a root; add `pattern` for literal text search with hashes. |
+| `rhost_run` | `start` (optional `tree`), `matrix`, `wait`, `watch`, `read`, `search`, `signal`, `list`. Caller ledger fills omitted identities/cursors. |
+| `rhost_exec` | Short foreground shell execution (`command`, optional `cwd`, `env`, `timeout`, `if_boot_id`). |
+| `rhost_term` | `create`, `list`, `exec`, `send`, `read`, `recover`, `close`. Raw byte stream or `mode: "screen"` snapshot. |
+| `rhost_transfer` | `put`/`sync` (local → remote), `get` (remote → local), `push` (publish working tree), `pull` (fetch from tree or Run). |
+| `rhost_admin` | `version` (no `host`), `helper_prepare`, `metadata`, `state_list`, `state_usage`, `state_prune`, `run_prune`, `changeset_prune`. Requires `--profile admin` or `full`. |
 
-Device Mode stays inside these eight tools: `rhost_transfer` adds `push` and
-`pull`, and `rhost_run` adds `matrix` plus an optional `tree` on `start`. No
-new top-level tools are added, so the core inventory stays under 20 KB.
-
-For example, call `rhost_read` with:
+Example `rhost_read` call:
 
 ```json
 {"host":"gpu","path":"~/work/project/config.toml","max_bytes":4096}
 ```
 
-Responses carry the schema-v8 result envelope in `structuredContent`.
-Image bytes travel in native MCP image items. Their matching text and
-structured envelope contain metadata, including the media type and hash.
-Inspect completion and partial-result fields before retrying. A successful
-foreground call or Run observation can report a nonzero child exit.
+- Every response carries the schema-v8 result envelope in `structuredContent`.
+- Image reads return native MCP image items alongside structured metadata (media type and SHA-256).
+- Always inspect completion and partial-result fields before retrying—a successful `exec` or `run` observation can still report a nonzero child exit code.
+- `rhost_brief` reports boot-keyed facts, live activity, and remote instructions (`refresh: true` forces a fresh probe). You rarely need `helper_prepare` manually; `rhost_run` and file tools prepare the helper automatically.
 
-The brief card reports boot-keyed host facts, live activity and bounded remote
-instructions. Use `refresh: true` to reprobe static facts. Doctor reports
-shell capability and state-directory evidence. Use helper preparation only
-when the workflow needs the native namespace initialized explicitly.
+### Profiles
+
+Select a profile at server startup (restart MCP to change it):
+
+- `--profile core` (default): the 8 core tools above
+- `--profile admin`: only `rhost_admin`
+- `--profile full`: all 9 tools
+- `--with-output-schema`: attaches compact result-envelope schemas
+
+Local `policy.toml` rules apply identically across CLI, structured requests, and every MCP profile; see [SAFETY.md](SAFETY.md#local-policy). Note that file reads may prepare the remote helper cache even though they do not mutate user files.
 
 ## One JSON request without MCP
 
-`rhost request --from <file|->` reads one document, up to 16 MiB, and emits JSON:
+Pipe a single closed JSON request (up to 16 MiB) through the CLI:
 
 ```bash
 rhost request --from - <<'EOF'
@@ -95,71 +83,23 @@ rhost request --from - <<'EOF'
 EOF
 ```
 
-Outer fields are schema_version, operation, params, plus host for remote
-operations. Version/hosts forbid host. Both the document and params are objects;
-unknown/duplicate fields and malformed inputs fail before external submission.
-It is one operation, not a general batch/DAG language. MCP uses flat arguments. Structured requests retain the full operation inventory.
+- Outer fields: `schema_version`, `operation`, `params`, plus `host` for remote operations (`version` and `hosts` forbid `host`). Unknown or duplicate fields fail before SSH.
+- Foreground `exec`, native helper, `run`, and `fs` operations accept optional `if_boot_id` to refuse capability effects if Linux `boot_id` changed (private helper cache preparation may still run; other operations reject `if_boot_id` before probing).
 
-Foreground exec and native helper, Run and file operations accept optional `if_boot_id`. Changed
-or unavailable Linux boot identity refuses capability effects; private helper
-cache preparation may still occur. Other operations reject the guard before
-probes. Omitting it makes no pinning claim.
+## Bounded context and continuation
 
-## Cancellation and context
+- **Watch without body bloat**: `rhost_run` with `action: "watch"` returns status, completion, and stream counters only. Add `stdout_since`, `stderr_since`, or `max_bytes` (default 4096) for bounded base64 pages, resuming from each stream's `next`. RH02 reuses the verified helper channel across compatible calls.
+- **Focused log reads**: `run.read` returns a bounded 4096-byte retained tail by default (`text` or `base64`); `run.search` scans literal matches with context (`since = data.next` with fixed `until`). Retention gaps are unavailable bytes, not empty output.
+- **Default page budgets**: 8192 bytes for file content; 4096 bytes for session read/exec. Always copy returned continuation parameters rather than estimating offsets from rendered text length. See [Run containment](RUNS.md#run-containment) for cgroup v2 options.
 
-Ordinary calls have 16 active slots and 32 queue places (32 MiB queued arguments).
-Control calls (`run.signal`, session recover/close) have two independent slots
-and eight queue places (4 MiB). Local discovery has its own two/eight capacity.
-`MCP_BUSY` means bounded admission refused before submission. Canceled queued work
-never submits later. Control still obeys remote ownership locks and network limits.
-Foreground exec cancellation can stop its command group.
-Cancellation/EOF stop observers, not Runs or terminal panes; an already submitted
-session timeout may still interrupt if its helper continues. The SDK may suppress
-a canceled call's reply, so retain identity and inspect through a new call.
-Session input has no Run deduplication guarantee.
+## Admission limits and cancellation
 
-Read only the workflow reference needed now. Skill disclosure and MCP tool
-discovery are separate: clients control eager versus deferred tool definitions.
-See [Claude Code tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search)
-and Codex's tool filters. Connecting MCP does not imply zero context cost.
+| Pool | Active slots | Queue capacity |
+| --- | :---: | --- |
+| Ordinary remote calls | 16 | 32 calls (32 MiB queued args) |
+| Control calls (`run.signal`, session `recover`/`close`) | 2 | 8 calls (4 MiB) |
+| Local discovery (`hosts`, `version`) | 2 | 8 calls |
 
-## Select a profile
-
-Launch `rhost mcp --profile core` for the eight core tools, `--profile admin`
-for only `rhost_admin`, or `--profile full` for all nine. The profile
-filters both listing and invocation. Restart the MCP connection to change it.
-Use `--with-output-schema` to attach compact result-envelope schemas.
-The `--tools` flag and fragmented tool names were retired in v7.
-
-Tool annotations describe conservative effects. File reads may prepare the
-native helper cache. Local policy checks apply before SSH regardless of profile.
-See [Safety](SAFETY.md#local-policy) for configuration and refusal evidence.
-
-## Bounded context
-
-Use `rhost_run` with `action: "watch"` for state and completion. Supply `stdout_since`,
-`stderr_since`, or `max_bytes` to return a bounded base64 page. Resume with
-each stream's `next`. RH02 reuses the verified helper channel across compatible
-calls. See [Run containment](RUNS.md#run-containment) for the `run.start`
-containment option. `run.read` defaults
-to a 4096-byte retained-tail preview of the selected stream; request text or
-base64 explicitly. `run.search` returns literal matches and bounded context.
-Repeat search with `since=data.next` and the same `until` for a fixed interval.
-A preview does not consume omitted bytes. Retention gaps are unavailable data,
-not empty successful output. File and Run pages expose executable continuation
-parameters; copy them rather than counting rendered characters.
-
-File content budgets default to 8192 bytes; session read/exec defaults are 4096.
-An explicit larger budget is available within the documented maximum. Keep the
-Codex tool timeout greater than the requested observation wait, for example:
-
-```toml
-[mcp_servers.rhost]
-command = "rhost"
-args = ["mcp"]
-tool_timeout_sec = 360
-```
-
-Codex registration and skill installation remain independent. Use a trusted
-project `.codex/config.toml` for project-local registration, or user config for
-shared registration; do not overwrite unrelated settings.
+- Exceeding queue capacity fails fast before dispatch with `MCP_BUSY`. Canceled queued calls are dropped and never submit later.
+- Canceling a foreground `rhost_exec` can stop its remote command group.
+- Canceling a Run observer or closing stdio EOF never kills the remote Run or tmux pane (though an already-submitted `session exec` timeout is not revoked). Because the MCP SDK may suppress a canceled call's reply, retain identities and re-observe via `watch` or `session list`/`read` before retrying.
