@@ -1,18 +1,25 @@
 # rhost
 
-Operate SSH-reachable Linux hosts from coding agents or scripts over standard OpenSSH—covering foreground execution, recoverable background work, compare-and-swap file edits, and persistent tmux sessions. One capability layer backs the CLI, single-document JSON requests (`schema_version: 8`), and stdio MCP tools, with zero remote daemon and zero remote Python.
+**Operate SSH-reachable Linux hosts from coding agents or scripts over standard OpenSSH.**
+
+[![CI](https://github.com/starfield17/rhost/actions/workflows/ci.yml/badge.svg)](https://github.com/starfield17/rhost/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/starfield17/rhost)](https://github.com/starfield17/rhost/releases/latest)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-315276.svg)](LICENSE)
+
+`rhost` gives coding agents (Claude Code, Codex, or any stdio MCP client) and CLI scripts local-like execution semantics over your existing OpenSSH setup: foreground commands, recoverable background Runs, compare-and-swap file edits with rollback, and persistent `tmux` sessions—backed by one capability layer (`CLI`, schema-v8 `JSON`, and stdio `MCP`), with zero remote daemon and zero remote Python.
 
 ```text
-Codex / Claude / CLI / JSON (schema v8)
-  -> local OpenSSH (ControlMaster, ~/.ssh/config, host keys, ssh-agent)
-     -> C99 remote helper / tmux (per-Run monitors, CAS files, PTY sessions; no daemon, no Python)
+Claude Code / Codex / CLI / JSON (schema v8)
+  -> local OpenSSH (~/.ssh/config, ssh-agent, host keys, ControlMaster)
+     -> standalone C99 remote helper / tmux (recoverable Runs, CAS files, PTYs)
 ```
 
 ## Why it's built this way
 
-- **OpenSSH instead of a custom SSH stack**: Reuses `~/.ssh/config`, `ssh-agent`, host-key verification, and `ControlMaster` (`ControlPersist=15m`). `rhost` never prompts for credentials, stores keys, or weakens host-key checks.
-- **C99 helper instead of remote Python**: File operations and recoverable Runs run through a standalone C99 binary (`helper/`) cached privately on the host (`~/.cache/rhost/helper/`), with durable Run/changeset state under `~/.local/state/rhost/v5` (`RHOST_REMOTE_STATE`). Preparation reuses a valid cache, compiles with an existing remote C99 `cc`, or uploads a static Linux musl release binary verified against its HTTPS SHA-256 sidecar (`linux-x86_64`, `linux-aarch64`), with no remote daemon and no automatic package installs.
-- **Bounded observation and recoverable Runs instead of blind SSH retries**: File reads default to **8 KiB** (`8192` bytes) and Run/session log previews default to **4 KiB** (`4096` bytes) with source-byte cursors (`run.watch` can follow both streams). Timeouts and client cancellations only end local observation; uncertain `run.start` submissions deduplicate via namespace `generation` and caller-retained expiring keys, and file replacements require a whole-file SHA-256 match.
+- **OpenSSH instead of a custom SSH stack**: Reuses `~/.ssh/config` (aliases, `ProxyJump`, `Match`), `ssh-agent`, strict host-key verification, and `ControlMaster` (`ControlPersist=15m`). `rhost` never prompts for passwords, stores keys, or weakens host-key checks.
+- **Survives disconnects and timeouts**: Long-running jobs (`run start` / `rhost_run`) execute under a standalone remote monitor with durable state under `~/.local/state/rhost/v5` (`RHOST_REMOTE_STATE`). Client timeouts or cancellations only stop local observation, and uncertain submissions deduplicate safely.
+- **Bounded reads and safe file edits**: File reads default to **8 KiB** (`8192` bytes) and Run/session log previews default to **4 KiB** (`4096` bytes) with byte cursors (`run watch` follows both streams) instead of flooding agent context. File replacements verify whole-file SHA-256 and record changesets for rollback (`fs undo`).
+- **C99 helper instead of remote Python**: Native file operations and recoverable Runs run through a standalone C99 binary (`helper/`) cached privately at `~/.cache/rhost/helper/`. Preparation reuses a valid cache, compiles with an existing remote C99 `cc`, or uploads a SHA-256-verified static Linux musl release binary (`linux-x86_64`, `linux-aarch64`), with no remote daemon and no package installs.
 
 ## Install
 
@@ -35,18 +42,18 @@ install -m 755 target/release/rhost ~/.local/bin/rhost
 
 `make build-release` runs `cargo build --locked --release --bin rhost` and stamps commit/build date into `rhost version --json`; `make build` builds the debug binary.
 
-## Quick start: connect an agent
+## Connect an agent
 
 Ensure noninteractive OpenSSH works first using an SSH alias, `user@example-host`, or hostname:
 
 ```bash
-codex mcp add rhost -- rhost mcp
 claude mcp add --transport stdio --scope local rhost -- rhost mcp
+codex mcp add rhost -- rhost mcp
 ```
 
 Generic stdio clients launch `rhost` with `["mcp"]` (use an absolute path if a GUI client's `PATH` differs). Filter advertised tools at startup with `rhost mcp --tools runs,files` (default `all`; groups: `runs`, `files`, `sessions`, `diagnostics`).
 
-Install the optional skill to load workflow and recovery guidance on demand:
+Install the optional Agent Skill to load workflow and recovery guidance on demand:
 
 ```bash
 npx skills add starfield17/rhost --skill rhost
@@ -54,36 +61,51 @@ npx skills add starfield17/rhost --skill rhost
 
 [plugin.json](plugin.json) and [.codex-plugin/plugin.json](.codex-plugin/plugin.json) package [skills/rhost/SKILL.md](skills/rhost/SKILL.md); they require the `rhost` CLI separately and do not register MCP. See [MCP setup guide](skills/rhost/references/MCP.md) for client configuration, `SSH_AUTH_SOCK`, tool schemas, and cancellation semantics.
 
-## Operations and examples
-
-| Need | Interface | Reference |
-| --- | --- | --- |
-| Foreground command, script, stdin, live output | CLI `exec` | [CLI.md](skills/rhost/references/CLI.md#foreground-execution) |
-| Recoverable work surviving CLI/MCP exit | CLI, JSON, MCP `rhost_run` | [RUNS.md](skills/rhost/references/RUNS.md) |
-| Bounded read/search, CAS edit, changesets | CLI, JSON, MCP `rhost_read`, `rhost_find`, `rhost_edit` | [FILES.md](skills/rhost/references/FILES.md) |
-| Stateful shell, REPL, debugger (`tmux`) | CLI, JSON, MCP `rhost_term` | [SESSIONS.md](skills/rhost/references/SESSIONS.md) |
-| Host brief, aliases, diagnosis, master state | CLI, JSON, MCP | [MCP.md](skills/rhost/references/MCP.md#discover-and-call-tools) |
-| File copies/sync (`scp`/`rsync`), tunnels, audit | CLI (`fs put/get/sync/mirror`, `tunnel`, `audit`) | [CLI.md](skills/rhost/references/CLI.md) |
-| Helper cache/build policy, `error.code` recovery, safety | Policy & recovery tables | [NATIVE.md](skills/rhost/references/NATIVE.md#preparation-policies), [RECOVERY.md](skills/rhost/references/RECOVERY.md), [SAFETY.md](skills/rhost/references/SAFETY.md) |
+## Quick examples
 
 ```bash
-# Foreground execution (keep the entire remote program inside --command, or use --command-file)
-rhost exec gpu --cwd '~/work/project' --command 'cargo test --locked'
-
-# Diagnose remote shell dependencies and prepare the C99 helper
+# Inspect host readiness (read-only) and read or patch a remote file with CAS protection
 rhost brief gpu --json
-rhost helper prepare gpu --json
+rhost fs read gpu ~/work/project/config.toml --json
+rhost fs patch gpu ~/work/project/config.toml --from - --json <<'EOF'
+{"edits":[{"old_text":"batch_size = 16","new_text":"batch_size = 32"}]}
+EOF
 
-# Single closed JSON request (schema v8; MCP structuredContent uses the same envelope)
+# Start a recoverable background Run and follow output across reconnects
+rhost run start gpu --cwd '~/work/project' --command 'cargo test --locked' --json
+rhost run watch gpu <run_id> --json
+
+# Device Mode: push a local tree, run remotely, and pull artifacts without remote Git
+rhost push ./project gpu --name demo
+rhost run --at demo --hosts gpu --command 'make test'
+rhost pull gpu output.json ./output.json --at demo
+
+# Foreground command execution
+rhost exec gpu --cwd '~/work/project' --command 'uname -a'
+```
+
+Single closed JSON requests (`schema_version: 8`, matching MCP `structuredContent`) work via stdin:
+
+```bash
 rhost request --from - <<'EOF'
 {"schema_version":8,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 EOF
 ```
 
-- **Diagnosis vs. preparation**: `rhost doctor` probes shell tools and resolved `command -v` paths (`ok:true` means the probe completed; inspect `capabilities`). Native `fs.*` ops prepare the C99 helper automatically; `rhost helper prepare` returns `generation`, `remote_time_unix`, and helper identity before `run start` (`rhost helper status` reads an existing namespace without creating one).
-- **Remote tool requirements**: `exec` and `doctor` require `/bin/sh`, `bash`, `ps`, `base64`, and either `setsid` or Perl with `POSIX::setsid`. `session` requires `bash`, `tmux`, `flock` (`session attach` is refused with `USAGE_ERROR`); resumable/checksum transfers require `rsync`; native `fs.*` and `run.*` require the C99 helper (bootstrapped via POSIX `sh` utilities, no remote Python or `tmux`).
-- **Device Mode** publishes working trees and collects results without remote Git. Push with `rhost push ./project gpu --name demo`, run with `rhost run --at demo --hosts gpu --command 'make test'`, and fetch with `rhost pull gpu output.json ./output.json --at demo`. The remote host keeps the tree and its metadata. See [Device Mode](skills/rhost/references/CLI.md#device-mode).
-- **Schema, state, and boundaries**: Public JSON uses schema v8 (`v7.1.0`). Update request and result validators to v8. Existing Run and changeset records remain readable. Branch on `error.code` and `error.recovery`, not prose. See [state discovery and retention](skills/rhost/references/FILES.md#state-discovery-and-retention) for `run.list`, `fs.changeset.list`, `state.list`, `state.usage`, and `state.prune`. `rhost` does not manage SSH credentials, system packages, Git branches/worktrees, or job scheduling.
+## Operations and references
+
+| Need | Interface | Reference |
+| --- | --- | --- |
+| Bounded read/search, CAS edit, changesets | CLI, JSON, MCP `rhost_read`, `rhost_find`, `rhost_edit` | [FILES.md](skills/rhost/references/FILES.md) |
+| Recoverable work surviving CLI/MCP exit | CLI, JSON, MCP `rhost_run` | [RUNS.md](skills/rhost/references/RUNS.md) |
+| Stateful shell, REPL, debugger (`tmux`) | CLI, JSON, MCP `rhost_term` | [SESSIONS.md](skills/rhost/references/SESSIONS.md) |
+| Foreground command, transfers, Device Mode, tunnels | CLI (`exec`, `fs put/get/sync/mirror`, `push/pull`, `tunnel`) | [CLI.md](skills/rhost/references/CLI.md) |
+| Host brief, aliases, diagnosis, MCP setup | CLI, JSON, MCP | [MCP.md](skills/rhost/references/MCP.md#discover-and-call-tools) |
+| Helper cache/build policy, `error.code` recovery, safety | Policy & recovery tables | [NATIVE.md](skills/rhost/references/NATIVE.md#preparation-policies), [RECOVERY.md](skills/rhost/references/RECOVERY.md), [SAFETY.md](skills/rhost/references/SAFETY.md) |
+
+- **Diagnosis vs. preparation**: `rhost doctor` probes shell tools and resolved `command -v` paths (`ok:true` means the probe completed; inspect `capabilities`). Native `fs.*` and `run.*` prepare the C99 helper automatically; `rhost helper prepare` returns `generation`, `remote_time_unix`, and helper identity explicitly (`rhost helper status` reads an existing namespace without creating one).
+- **Remote requirements**: `exec` and `doctor` require `/bin/sh`, `bash`, `ps`, `base64`, and either `setsid` or Perl with `POSIX::setsid`. `session` requires `bash`, `tmux`, `flock` (`session attach` is refused with `USAGE_ERROR`); resumable/checksum transfers require `rsync`; native `fs.*` and `run.*` require only POSIX `sh` utilities to bootstrap the C99 helper (no remote Python or `tmux`).
+- **Schema and boundaries**: Public JSON uses schema v8 (`v7.1.0+`); branch on `error.code` and `error.recovery`, not prose. See [state discovery and retention](skills/rhost/references/FILES.md#state-discovery-and-retention) for `run.list`, `fs.changeset.list`, `state.list`, `state.usage`, and `state.prune`. `rhost` does not manage SSH credentials, system packages, Git branches/worktrees, or job scheduling.
 
 ## Docs, schemas, and verification
 
@@ -105,3 +127,7 @@ RHOST_TEST_HOST=<user>@<host> RHOST_BIN=./target/debug/rhost make test-live-all
 ```
 
 `make test-smoke` and `make check` run offline; CI builds the shipping Linux helpers and verifies them against disposable strict-host-key `sshd` fixtures. Real-host `test-live*` and `test-live-helper` runs are optional manual pre-release verification; see [Maintenance policy](docs/MAINTENANCE.md).
+
+## License
+
+`rhost` is released under the [BSD 3-Clause License](LICENSE).
