@@ -14,7 +14,7 @@ pub(crate) fn human_bytes(bytes: u64) -> String {
         return format!("{bytes} B");
     }
     let units = ["KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
+    let mut value = bytes as f64 / 1024.0;
     let mut unit = 0;
     while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
@@ -120,4 +120,32 @@ pub(crate) fn batch(sink: &mut Sink, result: &ops::Batch) {
         "{} transferred, {} failed",
         result.succeeded, result.failed
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::human_bytes;
+
+    #[test]
+    fn human_bytes_formats_binary_units() {
+        let cases = [
+            (0, "0 B"),
+            (1, "1 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KiB"),
+            (1536, "1.5 KiB"),
+            (1024_u64.pow(2), "1.0 MiB"),
+            (1024_u64.pow(3), "1.0 GiB"),
+            (1024_u64.pow(4), "1.0 TiB"),
+        ];
+        for (bytes, expected) in cases {
+            assert_eq!(human_bytes(bytes), expected, "input: {bytes} bytes");
+        }
+    }
+
+    #[test]
+    fn human_bytes_caps_the_unit_at_tib() {
+        assert_eq!(human_bytes(2 * 1024_u64.pow(5)), "2048.0 TiB");
+        assert_eq!(human_bytes(u64::MAX), "16777216.0 TiB");
+    }
 }

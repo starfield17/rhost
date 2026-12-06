@@ -1,6 +1,6 @@
 {
   "name": "rhost",
-  "version": "7.1.0",
+  "version": "7.1.1",
   "description": "Operate SSH-reachable hosts with the installed rhost CLI or configured stdio MCP tools.",
   "author": {
     "name": "starfield17",
