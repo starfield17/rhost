@@ -1,8 +1,8 @@
 # Private helper protocol v1
 
-Status: implemented and exercised by native protocol/Run acceptance. See
-[the native architecture](agent-interface-v5.md). Public requests use schema
-v3; these frames are a private Rust/C interface, not an alternate public API.
+Status: implemented and exercised by native protocol/Run acceptance. Public
+requests use schema v8; these frames are a private Rust/C interface, not an
+alternate public API.
 
 ## Encoding
 

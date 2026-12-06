@@ -34,9 +34,7 @@ are never treated as an empty successful result.
 Use native Runs for builds/tests and work requiring separate streams and durable
 completion. A caller-owned expiring key and namespace generation allow later CLI
 processes to rediscover the launch. Wait/cancellation stop observation; remote
-deadlines and signals control work explicitly. Monitor death and missing results
-preserve uncertainty rather than authorizing a second launch or saved-PID kill.
-See [native Run semantics](agent-interface-v5.md).
+deadlines and signals control work explicitly. Monitor death and missing results preserve uncertainty rather than authorizing a second launch or saved-PID kill.
 
 Foreground `exec` retains its existing streaming, timeout and cleanup semantics.
 Interactive REPL/debugger state remains in tmux sessions. Scheduled/restarted

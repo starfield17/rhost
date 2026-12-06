@@ -73,25 +73,20 @@ check them, or `./scripts/check-structure.sh -v` to inspect policy and actual ed
 - [Runtime and foreground execution](architecture/runtime.md)
 - [Persistent work](architecture/persistent-work.md)
 - [Files and JSON contracts](architecture/files-and-json.md)
+- [Targeted file changesets](architecture/changesets.md)
+- [Private helper protocol v1](architecture/helper-protocol-v1.md)
 - [Engineering constraints](architecture/engineering.md)
-
-### Native agent interface
-
-[Native agent interface](architecture/agent-interface-v5.md) describes the C99
-helper, recoverable Runs, structured request/MCP delivery and exact-artifact
-verification. [Targeted file changes](architecture/file-changes-v5.md) describes
-recoverable named edits without workspace or Git ownership.
 
 For getting started, use the [README](../README.md). The
 [contract ledger](CONTRACT.md) owns required behavior and executable evidence;
-the [schema](../schemas/result-v4.schema.json) owns JSON shape.
+the [schema](../schemas/result-v8.schema.json) owns JSON shape; and
 [Maintenance policy](MAINTENANCE.md) owns compatibility, change risk and release
-requirements; the migration record is frozen history.
+requirements.
 
 ## Observable acceptance
 
 - Foreground execution reports a known remote exit status and separate bounded
-  stdout/stderr in one v3 envelope. Missing completion remains unknown. Local
+  stdout/stderr in one schema-v8 envelope. Missing completion remains unknown. Local
   acceptance covers classification; the native exec/transport suites exercise SSH.
 - A tmux session remains discoverable by a later CLI invocation. The native
   session suite exercises this persistence; no local session map is authoritative.

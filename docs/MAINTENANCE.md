@@ -107,14 +107,6 @@ reproducer before unrelated work proceeds. Retries, ignores and wider production
 timeouts are not diagnoses. Expensive stress targets stay opt-in rather than in
 `make check`.
 
-## Historical migration record
-
-[`RUST_MIGRATION.md`](RUST_MIGRATION.md) records how v4 replaced the Go
-implementation and is frozen as history. Current product semantics live in
-[`CONTRACT.md`](CONTRACT.md); current maintenance and release decisions live in
-this document.
-
-
 ## Native helper and MCP toolchain
 
 The v5 client MSRV is Rust 1.88 for the official MCP SDK. Runtime dependencies

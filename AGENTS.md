@@ -119,7 +119,7 @@ or CI job's run-pattern to cover tests you weren't asked to run.
   obeys the same reading budget. CI builds and tests the shipping helpers.
   Separate sanitizer builds complement that verification. The removed Go
   implementation, modules, metadata, installers and workflows live only in the
-  read-only `rhost-go-old` repository. `docs/RUST_MIGRATION.md` is frozen history.
+  read-only `rhost-go-old` repository.
 - Real-host live suites are optional manual pre-release verification. Release
   CI runs `make check` on Linux/macOS, checks measurement integrity, executes the
   four native clients and verifies both Linux helpers through disposable
