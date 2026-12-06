@@ -1,0 +1,101 @@
+name: mcp-registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        required: false
+  workflow_run:
+    workflows: ["release"]
+    types: ["completed"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Resolve release version
+        id: release
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            # The full checkout fetches tags along with the default branch.
+            tags=$(git tag --points-at "$RELEASE_SHA" 'v*')
+            tag=$(head -n 1 <<< "$tags")
+            if [[ -z "$tag" ]]; then
+              echo 'should_publish=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            version=${tag#v}
+          else
+            version=$INPUT_VERSION
+            if [[ -z "$version" ]]; then
+              version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+            fi
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo 'Expected a release version such as 7.1.1' >&2
+            exit 1
+          fi
+          printf 'version=%s\nshould_publish=true\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Download and bundle release binaries
+        if: steps.release.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh release download "v${VERSION}" --dir dist --pattern 'rhost_*'
+          python3 scripts/build-mcpb.py --version "$VERSION" --assets-dir dist \
+            --out "dist/rhost_${VERSION}.mcpb" --server-json server.json
+      - name: Smoke-test the MCPB launcher
+        if: steps.release.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tmp=$(mktemp -d)
+          unzip -q "dist/rhost_${VERSION}.mcpb" -d "$tmp"
+          "$tmp/server/rhost-mcp.sh" --help
+      - name: Upload the MCPB and checksum
+        if: steps.release.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh release upload "v${VERSION}" \
+            "dist/rhost_${VERSION}.mcpb" "dist/rhost_${VERSION}.mcpb.sha256" --clobber
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
+        if: steps.release.outputs.should_publish == 'true'
+      - name: Download and verify mcp-publisher
+        if: steps.release.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          gh release download v1.8.21 --repo modelcontextprotocol/registry \
+            --pattern "$archive" --pattern "$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/v1.8.21" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar -xzf "$archive" mcp-publisher
+      - name: Publish to the Official MCP Registry
+        if: steps.release.outputs.should_publish == 'true'
+        run: |
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

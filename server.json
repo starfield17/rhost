@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.starfield17/rhost",
+  "title": "rhost",
+  "description": "Operate SSH Linux hosts over OpenSSH with recoverable runs, CAS file edits, and tmux sessions.",
+  "websiteUrl": "https://github.com/starfield17/rhost",
+  "repository": {
+    "url": "https://github.com/starfield17/rhost",
+    "source": "github"
+  },
+  "version": "7.1.1",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/starfield17/rhost/releases/download/v7.1.1/rhost_7.1.1.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
