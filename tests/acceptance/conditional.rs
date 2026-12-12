@@ -6,7 +6,10 @@ fn cursor_and_geometry_are_checked_after_locking_before_input() -> Result<(), St
         "ssh",
         "for argument in \"$@\"; do remote=\"$argument\"; done\nexec /bin/bash -c \"$remote\"",
     )?;
-    h.stub("setsid", crate::hosts::LOCAL_SETSID)?;
+    h.stub(
+        "setsid",
+        "if [ \"$1\" = bash ] && [ \"$2\" = -lc ]; then shift 2; exec /bin/bash -c \"$@\"; fi\nexec \"$@\"",
+    )?;
     let remote = h.path("remote");
     let session = remote.join("sessions/s_ab");
     std::fs::create_dir_all(&session).map_err(|e| e.to_string())?;
