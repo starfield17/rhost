@@ -79,7 +79,7 @@ jobs:
         run: |
           gh release upload "v${VERSION}" \
             "dist/rhost_${VERSION}.mcpb" "dist/rhost_${VERSION}.mcpb.sha256" --clobber
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         if: steps.release.outputs.should_publish == 'true'
       - name: Download and verify mcp-publisher
         if: steps.release.outputs.should_publish == 'true'
