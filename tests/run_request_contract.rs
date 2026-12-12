@@ -142,3 +142,25 @@ fn scoped_start_options_require_their_context() {
         assert!(!schema.is_valid(&doc));
     }
 }
+
+#[test]
+fn lazy_requires_an_exclusive_waited_start() {
+    let schema = validator();
+    let mut request = json!({"schema_version":9,"operation":"run.start","host":"gpu","params":{"program":{"argv":["true"]},"lazy":"project","wait_ms":1000}});
+    assert!(schema.is_valid(&request));
+    for (key, value) in [
+        ("lazy", json!("")),
+        ("wait_ms", json!(0)),
+        ("cwd", json!("~")),
+        ("tree", json!("project")),
+        ("ephemeral", json!(true)),
+        ("containment", json!("cgroup")),
+    ] {
+        let mut invalid = request.clone();
+        invalid["params"][key] = value;
+        assert!(!schema.is_valid(&invalid), "{invalid}");
+    }
+    request["params"]["egress_via_local"] = true.into();
+    request["params"]["egress_allow"] = "example.org:443".into();
+    assert!(!schema.is_valid(&request));
+}

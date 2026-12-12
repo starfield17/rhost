@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "state.h"
 #include "mux.h"
+#include "lazy.h"
 #include "registry.h"
 #include <dirent.h>
 #include <errno.h>
@@ -74,11 +75,16 @@ static int observation(uint32_t kind,rh_state *s,const char *key,int directory,u
         if(!rh_file(directory,"receipt",&receipt,&n,RH_LIMIT)){free(b.data);return rh_refuse(kind,"STATE_UNAVAILABLE","missing ephemeral receipt");}
         rh_raw(&b,receipt,n);free(receipt);
     }
+    if(status.state==4 && faccessat(directory,"lazy",F_OK,0)==0){
+        unsigned char *receipt=NULL;size_t n;
+        if(!rh_file(directory,"lazy",&receipt,&n,RH_LIMIT) || n<39 || receipt[0]!=2){free(receipt);free(b.data);return rh_refuse(kind,"STATE_UNAVAILABLE","missing workspace receipt");}
+        rh_raw(&b,receipt,n);free(receipt);
+    }
     int code=rh_emit(kind,&b);free(b.data);return code;
 }
 static int submit(uint32_t kind,rh_reader *r) {
     rh_start q;
-    if(!rh_parse_start(r,&q)){rh_start_free(&q);return rh_refuse(kind,"PROTOCOL_ERROR","invalid start request");}
+    if(!rh_parse_start(r,&q) || q.lazy!=(kind==RH_LAZY)){rh_start_free(&q);return rh_refuse(kind,"PROTOCOL_ERROR","invalid start request");}
     const char *context=rh_context_error();if(context){rh_start_free(&q);return rh_refuse(kind,context,"boot guard refused Run submission");}
     rh_state s;
     if(!rh_state_open(&s,0)){rh_start_free(&q);return rh_refuse(kind,"STATE_UNAVAILABLE","prepare the remote namespace first");}
@@ -90,10 +96,10 @@ static int submit(uint32_t kind,rh_reader *r) {
     if(!rh_clock(&s,&now)){error="STATE_UNAVAILABLE";goto refused;}
     if(q.expiry<=now || q.expiry-now>604800){error="REQUEST_EXPIRED";goto refused;}
     /* Observation wait is never part of the immutable key binding. */
-    size_t flags=q.cgroup || q.ephemeral || q.port;
-    size_t wait_at=r->size-12-flags-(q.port?36:0);
+    size_t flags=q.cgroup || q.ephemeral || q.port || q.lazy;
+    size_t wait_at=r->size-12-flags-(q.port?36:q.lazy?48:0);
     rh_buf canonical={0};rh_raw(&canonical,r->data,wait_at);
-    rh_raw(&canonical,r->data+wait_at+4,8+flags+(q.port?32:0));
+    rh_raw(&canonical,r->data+wait_at+4,8+flags+(q.port || q.lazy?32:0));
     if(canonical.failed){free(canonical.data);error="STATE_UNAVAILABLE";goto refused;}
     unsigned char hash[32];rh_sha256(canonical.data,canonical.size,hash);free(canonical.data);
     int directory=openat(s.runs,q.key,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
@@ -122,6 +128,10 @@ static int submit(uint32_t kind,rh_reader *r) {
         if(mkdirat(s.runs,staging,0700)<0){error="STATE_UNAVAILABLE";goto refused;}
         directory=openat(s.runs,staging,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(directory<0){error="STATE_UNAVAILABLE";goto refused;}
+        if(q.lazy && !lazy_mount(&q)){
+            close(directory);unlinkat(s.runs,staging,AT_REMOVEDIR);
+            error="UNSUPPORTED";goto refused;
+        }
         if(q.ephemeral && !rh_overlay(directory,q.cwd)) {
             (void)rh_overlay_clear(directory);unlinkat(directory,"baseline",0);close(directory);
             unlinkat(s.runs,staging,AT_REMOVEDIR);error="UNSUPPORTED";goto refused;
@@ -129,13 +139,14 @@ static int submit(uint32_t kind,rh_reader *r) {
         int lock=openat(directory,"owner.lock",O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
         rh_status initial={0};initial.state=1;initial.cgroup=q.cgroup;
         if(lock<0 || flock(lock,LOCK_EX)<0 || !rh_atomic(directory,"request",r->data,r->size) ||
-           !rh_atomic(directory,"cwd",q.cwd,strlen(q.cwd)) || !rh_atomic(directory,"fingerprint",hash,32) || !rh_atomic(directory,"stdin",q.input,q.input_size) ||
+           (q.lazy?!rh_atomic(directory,"lazy","",0):!rh_atomic(directory,"cwd",q.cwd,strlen(q.cwd))) || !rh_atomic(directory,"fingerprint",hash,32) || !rh_atomic(directory,"stdin",q.input,q.input_size) ||
            !rh_status_write(directory,&initial) || renameat(s.runs,staging,s.runs,q.key)<0 || fsync(s.runs)<0) {
             if(lock>=0)close(lock);close(directory);error="STATE_UNAVAILABLE";goto refused;
         }
         pid_t child=fork();
         if(child==0) {
             /* No inherited registry lock or SSH pipe may hold a submission open. */
+            if(q.lazy)lazy_monitor();
             rh_state_close(&s);
             if(startup[0]>=0)close(startup[0]);
             if(setsid()<0){rh_cgroup_close(&group,1);_exit(255);}
@@ -151,6 +162,7 @@ static int submit(uint32_t kind,rh_reader *r) {
         if(child>0) {int code;while(waitpid(child,&code,0)<0 && errno==EINTR){}}
     }
     if(flock(s.registry,LOCK_UN)<0){close(directory);error="STATE_UNAVAILABLE";goto refused;}
+    if(q.lazy && lazy_active())q.wait=lazy_serve(&q,directory)?3000:0;
     if(startup[0]>=0) {
         unsigned char answer;
         ssize_t received;
@@ -166,11 +178,16 @@ static int submit(uint32_t kind,rh_reader *r) {
     else result=observation(kind,&s,q.key,directory,q.wait,0,0,4096,1);
     close(directory);rh_state_close(&s);rh_start_free(&q);return result;
 refused:
+    if(q.lazy)lazy_close();
     if(startup[0]>=0)close(startup[0]);if(startup[1]>=0)close(startup[1]);
     rh_cgroup_close(&group,1);
-    rh_state_close(&s);rh_start_free(&q);return rh_refuse(kind,error,!strcmp(error,"UNSUPPORTED")?"ephemeral requires unprivileged Linux user and mount namespaces, overlayfs and a supported cwd":"Run submission refused");
+    const char *message="Run submission refused";
+    if(!strcmp(error,"UNSUPPORTED"))message=q.lazy?"lazy requires usable /dev/fuse and fusermount3":
+        "ephemeral requires unprivileged Linux user and mount namespaces, overlayfs and a supported cwd";
+    rh_state_close(&s);rh_start_free(&q);return rh_refuse(kind,error,message);
 }
 static int run_cwd(uint32_t kind,int directory) {
+    if(!faccessat(directory,"lazy",F_OK,0))return rh_refuse(kind,"UNSUPPORTED","temporary workspace has no durable cwd");
     unsigned char *path=NULL;size_t size=0;
     if(!rh_file(directory,"cwd",&path,&size,1048576) || !size || path[0]!='/' || memchr(path,0,size)) {
         free(path);return rh_refuse(kind,"STATE_UNAVAILABLE","Run has no authoritative working directory");
@@ -202,7 +219,7 @@ static int read_run(uint32_t kind,rh_state *s,const char *key,int directory,unsi
     int result=ok?rh_emit(kind,&b):rh_refuse(kind,"STATE_UNAVAILABLE","cannot read retained output");free(b.data);return result;
 }
 int rh_runs(uint32_t kind,rh_reader *r) {
-    if(kind==2)return submit(kind,r);
+    if(kind==2 || kind==RH_LAZY)return submit(kind,r);
     char *generation=NULL,*key=NULL;uint32_t wait=0,cap=4096;uint64_t out=0,err=0,expiry;unsigned signal_tag=0,which=0,selection=0;uint64_t tail=0,until=UINT64_MAX;
     if(kind!=7 && kind!=8)generation=rh_read_text(r);
     int keyed=kind==3 || kind==5 || kind==9 || kind==10 || (kind>=19 && kind<=22);

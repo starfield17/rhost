@@ -61,6 +61,11 @@ struct Start {
 
 impl Start {
     fn parse(target: &Target<'_>, fields: &mut Fields) -> Result<Self, Error> {
+        if get::<String>(fields, "lazy")?
+            .is_some_and(|root| root.is_empty() || fields.contains_key("cwd"))
+        {
+            return Err(invalid("lazy supplies the working directory"));
+        }
         let tag: Option<String> = get(fields, "idempotency_tag")?;
         let ttl = get(fields, "ttl_s")?.unwrap_or(3600);
         if tag
@@ -99,6 +104,7 @@ impl Start {
             "environment",
             "deadline_ms",
             "containment",
+            "lazy",
             "ephemeral",
             "egress_via_local",
             "egress_allow",

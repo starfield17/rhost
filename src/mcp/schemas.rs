@@ -143,6 +143,7 @@ pub(super) fn run() -> Value {
             ("stdin_base64", json!({"type":"string"})),
             ("wait_ms", int(0, 300_000)),
             ("deadline_ms", int(1, 604_800_000)),
+            ("lazy", nonempty()),
             ("ephemeral", boolean()),
             ("egress_via_local", boolean()),
             ("egress_allow", nonempty()),
@@ -180,8 +181,9 @@ pub(super) fn run() -> Value {
     );
     schema["allOf"] = json!([
         {"if":{"properties":{"action":{"enum":["autopsy","apply","discard"]}}},"then":{"required":["run_id"]}},
-        {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
+        {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
         {"if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},"then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},"else":{"properties":{"egress_allow":false}}},
+        {"if":{"required":["lazy"]},"then":{"required":["wait_ms","program"],"properties":{"wait_ms":{"minimum":1},"tree":false,"cwd":false,"subdir":false,"ephemeral":{"const":false},"egress_via_local":{"const":false},"containment":{"const":"pgid"}}}},
         {"if":{"required":["ephemeral"],"properties":{"ephemeral":{"const":true}}},"then":{"required":["cwd"]}}
     ]);
     schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});

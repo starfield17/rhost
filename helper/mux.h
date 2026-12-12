@@ -8,6 +8,8 @@
 #define RH_FILES 15u
 #define RH_TCP_OPEN 16u
 #define RH_TCP_DATA 17u
+#define RH_LAZY 24u
+#define RH_FETCH 25u
 #define RH_LISTEN 23u
 #define RH_TCP_CLOSE 18u
 #define RH_MUX_HEADER 20u

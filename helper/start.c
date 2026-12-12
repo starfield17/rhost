@@ -46,8 +46,13 @@ int rh_parse_start(rh_reader *r,rh_start *q) {
     q->input=rh_read_bytes(r,&q->input_size);q->wait=rh_read_int(r);q->deadline=rh_read_long(r);
     /* A trailing opt-in field keeps the default RH01 payload and key hash. */
     if(rh_mux_active() && r->at<r->size) {
-        unsigned flags=rh_read_byte(r);if(!flags || flags>7)return 0;
+        unsigned flags=rh_read_byte(r);if(!flags || flags>8)return 0;
         q->cgroup=flags&1;q->ephemeral=(flags>>1)&1;
+        if(flags==8){
+            if(!q->wait || r->size-r->at!=48)return 0;
+            q->lazy=1;r->at+=32;
+            q->files=rh_read_long(r);q->bytes=rh_read_long(r);
+        }
         if(flags&4){
             if(r->size-r->at!=36)return 0;
             r->at+=32; /* pinned destination digest, included in the launch fingerprint */

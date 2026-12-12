@@ -118,11 +118,28 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
         2 | 3 => {
             let mut data = json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false});
             if !r.finished() {
-                let truncated = r.boolean()?;
+                let tag = r.byte()?;
+                let lazy = tag == 2;
+                if lazy {
+                    let files = r.long()?;
+                    let bytes = r.long()?;
+                    let fetched_files = r.long()?;
+                    let fetched_bytes = r.long()?;
+                    if fetched_files > files
+                        || fetched_bytes > bytes
+                        || (fetched_files == 0) != (fetched_bytes == 0)
+                    {
+                        return Err(protocol("invalid workspace statistics"));
+                    }
+                    data["receipt"] = json!({"workspace":{"total_files":files,"total_bytes":bytes,"fetched_files":fetched_files,"fetched_bytes":fetched_bytes}});
+                } else if tag > 1 {
+                    return Err(protocol("invalid receipt type"));
+                }
+                let truncated = if lazy { r.boolean()? } else { tag == 1 };
                 let incomplete = r.boolean()?;
                 let count = r.int()?;
                 if count > 256 || truncated && !incomplete || data["run"]["status"] != "exited" {
-                    return Err(protocol("invalid ephemeral receipt"));
+                    return Err(protocol("invalid Run receipt"));
                 }
                 let mut changes = Vec::new();
                 for _ in 0..count {
@@ -138,14 +155,20 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                     if path.is_empty()
                         || path.starts_with('/')
                         || path.split('/').any(|p| p == "..")
-                        || before > 67108864
-                        || after > 67108864
+                        || path.len() > 4095
+                        || before.max(after) > if lazy { i64::MAX as u64 } else { 67108864 }
                     {
                         return Err(protocol("invalid change evidence"));
                     }
                     changes.push(json!({"path":path,"operation":operation,"byte_delta":after as i64-before as i64}));
                 }
-                data["receipt"] = json!({"ephemeral_id":data["run"]["run_id"],"exit_code":data["run"]["completion"]["exit_code"],"truncated":truncated,"incomplete":incomplete,"changes":changes});
+                if !lazy {
+                    data["receipt"] = json!({"ephemeral_id":data["run"]["run_id"]});
+                }
+                data["receipt"]["exit_code"] = data["run"]["completion"]["exit_code"].clone();
+                data["receipt"]["truncated"] = truncated.into();
+                data["receipt"]["incomplete"] = incomplete.into();
+                data["receipt"]["changes"] = changes.into();
             }
             data
         }

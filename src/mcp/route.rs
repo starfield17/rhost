@@ -104,6 +104,7 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                     "program",
                     "environment",
                     "stdin_base64",
+                    "lazy",
                     "ephemeral",
                     "egress_via_local",
                     "egress_allow",

@@ -493,3 +493,6 @@ fn egress_is_scoped_to_the_start_channel() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+#[path = "run_cli/workspace.rs"]
+mod workspace;

@@ -41,6 +41,8 @@ typedef struct {
     char *generation,*key,*cwd,**argv,**env;
     size_t argc,envc,input_size;
     unsigned inherit,login,cgroup,ephemeral,port;
+    int lazy,lease;
+    uint64_t files,bytes;
     unsigned char *input;
     uint64_t expiry,deadline;
     uint32_t wait;

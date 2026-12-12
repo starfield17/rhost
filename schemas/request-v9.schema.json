@@ -1633,6 +1633,12 @@
         "egress_allow": {
           "type": "string",
           "pattern": "^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$"
+        },
+        "lazy": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000]+$",
+          "description": "Local directory for a waited Linux FUSE workspace. Disconnect or wait expiry ends the lease."
         }
       },
       "allOf": [
@@ -1702,6 +1708,35 @@
                     "/"
                   ]
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "lazy"
+            ]
+          },
+          "then": {
+            "required": [
+              "wait_ms"
+            ],
+            "properties": {
+              "wait_ms": {
+                "minimum": 1
+              },
+              "cwd": false,
+              "tree": false,
+              "subdir": false,
+              "ephemeral": {
+                "const": false
+              },
+              "egress_via_local": {
+                "const": false
+              },
+              "containment": {
+                "const": "pgid"
               }
             }
           }

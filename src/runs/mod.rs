@@ -119,7 +119,11 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
     // Keep the RH01 default start path and its historical key fingerprint.
     let mux = !matches!(prepared.kind, 7 | 8 | 20..=22)
         && (prepared.kind != 2 || prepared.extended || pool.is_some());
-    let reply = if let Some(destination) = prepared.destination {
+    let reply = if let Some(root) = prepared.lazy {
+        helper
+            .lazy(prepared.body, prepared.wait_ms, &root)
+            .map(|bytes| (Value::Null, bytes))
+    } else if let Some(destination) = prepared.destination {
         helper
             .egress(prepared.body, prepared.wait_ms, destination)
             .map(|bytes| (Value::Null, bytes))
@@ -231,6 +235,9 @@ pub(crate) fn anchor_params(raw: &str) -> Result<(String, Option<String>, Option
     };
     let tree = field("tree")?;
     let subdir = field("subdir")?;
+    if tree.is_some() && fields.contains_key("lazy") {
+        return Err(Error::new("CONFIG_INVALID", "lazy conflicts with tree"));
+    }
     let raw = serde_json::to_string(&fields)
         .map_err(|e| crate::helper::codec::protocol(&e.to_string()))?;
     Ok((raw, tree, subdir))

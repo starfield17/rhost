@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 pub static FLAGS: &[FlagSpec] = &[
     JSON,
+    FlagSpec::value("lazy", true, "Local directory for a waited Linux FUSE Run"),
     FlagSpec::long("ephemeral", "stage cwd changes in a private Linux overlay"),
     FlagSpec::long(
         "egress-via-local",
@@ -100,6 +101,7 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "max-bytes",
         ],
         ("run", Some("start")) => &[
+            "lazy",
             "ephemeral",
             "egress-via-local",
             "egress-allow",
@@ -213,7 +215,9 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
     if group == "run"
         && let Ok(p) = &mut parsed
         && p.operands.len() == 1
-        && (p.bool_flag("ephemeral") || p.bool_flag("egress-via-local"))
+        && (p.value("lazy").is_some()
+            || p.bool_flag("ephemeral")
+            || p.bool_flag("egress-via-local"))
         && allowed("run", p.operand(0)).is_empty()
     {
         p.operands.insert(0, "start".to_owned());
@@ -256,7 +260,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
             return Ok(Input::File(p.value("from").unwrap_or("-").into()));
         }
         if matrix {
-            return matrix_document(&p);
+            return matrix::matrix_document(&p);
         }
         let leaf = p.operand(0).ok_or("missing operation")?;
         let host = p.operand(1).ok_or("missing host")?;
@@ -289,7 +293,12 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                     if p.value("ttl").is_some() {
                         params["ttl_s"] = json!(milliseconds(p.value("ttl"))?.div_ceil(1000));
                     }
-                    if let Some(tree) = p.value("at") {
+                    if let Some(root) = p.value("lazy") {
+                        if p.value("cwd").is_some() || p.value("at").is_some() {
+                            return Err("--lazy supplies its own working directory".into());
+                        }
+                        params["lazy"] = root.into();
+                    } else if let Some(tree) = p.value("at") {
                         params["tree"] = tree.into();
                         if let Some(cwd) = p.value("cwd") {
                             params["cwd"] = cwd.into();
@@ -455,44 +464,4 @@ fn program(p: &crate::cli::Parsed) -> Result<(Value, Value), String> {
     Ok((program, json!({"inherit":true,"values":env})))
 }
 
-fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
-    if p.operands.len() > 1 {
-        return Err("matrix expects hosts in --hosts".into());
-    }
-    let (program, environment) = program(p)?;
-    let mut params = json!({
-        "hosts":p.value("hosts").unwrap_or_default().split(',').collect::<Vec<_>>(),
-        "program":program,
-        "environment":environment,
-        "wait":!(p.bool_flag("no-wait") || p.bool_flag("detach"))
-    });
-    for (flag, key) in [
-        ("at", "tree"),
-        ("subdir", "subdir"),
-        ("tag", "idempotency_tag"),
-        ("containment", "containment"),
-    ] {
-        if let Some(value) = p.value(flag) {
-            params[key] = value.into();
-        }
-    }
-    for (flag, key) in [
-        ("deadline", "deadline_ms"),
-        ("timeout", "timeout_ms"),
-        ("ttl", "ttl_s"),
-    ] {
-        if let Some(value) = p.value(flag) {
-            let ms = milliseconds(Some(value))?;
-            params[key] = if flag == "ttl" { ms.div_ceil(1000) } else { ms }.into();
-        }
-    }
-    if let Some(value) = p.value("max-bytes") {
-        params["max_bytes"] = value
-            .parse::<u64>()
-            .map_err(|_| "invalid max-bytes")?
-            .into();
-    }
-    Ok(Input::Document(
-        json!({"schema_version":9,"operation":"run.matrix","params":params}).to_string(),
-    ))
-}
+mod matrix;

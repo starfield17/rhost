@@ -167,10 +167,23 @@ int rh_mux(void) {
     for(unsigned i=0;i<SLOTS;i++)workers[i].fd=-1;
     if(!nonblocking(STDOUT_FILENO))return 255;
     signal(SIGPIPE,SIG_IGN);
-    int code=0,tun_in=-1;
+    int code=0,tun_in=-1,first=1;
     unsigned sending=SLOTS,after=0;
     size_t sent=0,tun_sent=0;
     for(;;) {
+        /* A workspace leases the whole channel. Only its start may issue
+         * reverse fetches, always bound to the first request ID. */
+        if(first && input.complete) {
+            first=0;
+            if(rh_u32(input.header+12)==RH_LAZY) {
+                reply_id=rh_u64(input.header+4);
+                if(reply_id!=1 || fcntl(STDOUT_FILENO,F_SETFL,0)<0){code=255;break;}
+                signal(SIGHUP,SIG_IGN);
+                rh_reader request={input.body,input.size,0,0};
+                code=rh_runs(RH_LAZY,&request);
+                break;
+            }
+        }
         if(input.complete && rh_u32(input.header+12)==RH_CANCEL) {
             if(input.size || !rh_u64(input.header+4)){code=255;break;}
             for(unsigned i=0;i<WORKERS;i++)if(workers[i].fd>=0 && workers[i].id==rh_u64(input.header+4)) {

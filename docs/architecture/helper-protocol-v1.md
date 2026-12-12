@@ -199,3 +199,29 @@ The snapshot limits and single-filesystem requirement are documented in
 The helper records the two directory identities before exchange. If an
 apply is interrupted before the final decision marker, retrying apply can
 recognize the exchanged pair. A conflicting discard is refused.
+
+### Lazy workspace lease
+
+CLI, request and MCP starts opt into a fresh verified RH02 session. Its first
+and only launch is kind 24 with ID 1. The ordinary start encoding gains an
+exclusive mask value 8, a 32-byte root identity digest, then u64 file and
+byte totals. The digest participates in key binding. Totals and observation
+wait do not. A retry observes the existing Run without a second mount.
+
+The helper finishes FUSE INIT and pins the mounted directory before submission.
+Only this session accepts reverse kind 25 events on the launch ID. Each event
+carries u8 operation, u32 client index and u64 offset. Operation 1 requests a
+directory page starting at an entry index. Operation 2 requests a 64 KiB
+aligned file block. Responses use kind 25 with a status byte (zero for success).
+Directory pages carry a u32 count up to 128, then index, name text, u32 mode,
+u64 size and u64 modification time per entry. Block responses contain raw bytes.
+The provider never resolves a peer-supplied path. The remote block map refers
+to immutable SHA-256 entries in a per-lease anonymous file.
+
+The mount owner watches SSH input, the FUSE device and a socket to the monitor.
+At leader completion the monitor waits for teardown and receipt publication.
+Wait expiry or EOF ends the mount and records partial evidence. The monitor
+retains ownership of the command and logs. An exited observation appends tag 2,
+four u64 counts (total files and bytes, fetched files and bytes), then the same
+bounded row encoding as ephemeral receipts. Only ephemeral receipts have an
+apply/discard identity. No workspace path becomes a durable pull anchor.

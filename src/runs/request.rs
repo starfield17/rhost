@@ -54,6 +54,8 @@ struct Start {
     expires_unix: u64,
     cwd: String,
     #[serde(default)]
+    lazy: String,
+    #[serde(default)]
     ephemeral: bool,
     #[serde(default)]
     egress_via_local: bool,
@@ -100,6 +102,7 @@ pub struct Prepared {
     pub body: Writer,
     pub wait_ms: u32,
     pub extended: bool,
+    pub lazy: Option<String>,
     pub destination: Option<String>,
 }
 fn invalid(message: &str) -> Error {
@@ -142,6 +145,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
     let mut body = Writer::default();
     let mut wait_ms = 0;
     let mut extended = false;
+    let mut lazy = None;
     let mut destination = None;
     let (kind, _operation) = match operation {
         "metadata" => {
@@ -218,6 +222,20 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             body.bytes(&input)?;
             body.int(p.wait_ms);
             body.long(p.deadline_ms.unwrap_or(0));
+            if !p.lazy.is_empty() {
+                if p.lazy.contains('\0')
+                    || p.cwd != "~"
+                    || p.ephemeral
+                    || p.egress_via_local
+                    || p.wait_ms == 0
+                    || matches!(p.containment, Containment::Cgroup)
+                {
+                    return Err(invalid(
+                        "lazy requires positive wait_ms, pgid and exclusive workspace access",
+                    ));
+                }
+                lazy = Some(p.lazy);
+            }
             if p.ephemeral && (p.cwd == "~" || p.cwd == "/") {
                 return Err(invalid("ephemeral requires an explicit project cwd"));
             }
@@ -233,7 +251,8 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             }
             let flags = u8::from(matches!(p.containment, Containment::Cgroup))
                 | (u8::from(p.ephemeral) << 1)
-                | (u8::from(p.egress_via_local) << 2);
+                | (u8::from(p.egress_via_local) << 2)
+                | (u8::from(lazy.is_some()) << 3);
             extended = flags != 0;
             if extended {
                 body.byte(flags);
@@ -308,7 +327,16 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         }
         _ => return Err(Error::new("USAGE_ERROR", "unknown structured operation")),
     };
-    if body.0.len() + if destination.is_some() { 4 } else { 0 } > crate::helper::codec::LIMIT {
+    if body.0.len()
+        + if lazy.is_some() {
+            48
+        } else if destination.is_some() {
+            4
+        } else {
+            0
+        }
+        > crate::helper::codec::LIMIT
+    {
         return Err(invalid("encoded request exceeds 8 MiB"));
     }
     Ok(Prepared {
@@ -317,6 +345,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         body,
         wait_ms,
         extended,
+        lazy,
         destination,
     })
 }

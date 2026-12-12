@@ -1,7 +1,10 @@
 //! One verified SSH channel with bounded, independently routed observations.
 mod bootstrap;
 mod egress;
+mod lazy;
 mod tcp;
+const LAZY: u32 = 24;
+const FETCH: u32 = 25;
 pub(crate) use egress::destination_valid;
 const LISTEN: u32 = 23;
 use super::{Helper, Writer, codec};
@@ -65,9 +68,11 @@ impl Frame {
         if id == 0
             || reply & REPLY == 0
             || (!(2..=COMPLETION).contains(&kind)
+                && !matches!(kind, LAZY | FETCH)
                 && kind != LISTEN
                 && kind != FILES
                 && !(TCP_OPEN..=TCP_CLOSE).contains(&kind))
+            || kind == FETCH && size != 13
             || size > codec::LIMIT
             || (kind == DATA && size > 13 + 16384)
             || (kind == TCP_DATA && size > 16384)
@@ -150,7 +155,9 @@ impl Routing {
                 continue;
             };
             let last = frame.kind == *kind;
-            let expected = last || (*kind == FOLLOW && matches!(frame.kind, DATA | COMPLETION));
+            let expected = last
+                || (*kind == LAZY && frame.kind == FETCH)
+                || (*kind == FOLLOW && matches!(frame.kind, DATA | COMPLETION));
             if !expected {
                 break;
             }
@@ -292,6 +299,12 @@ impl Channel {
             if interrupted() {
                 break Err(cancelled());
             }
+            if kind == LAZY && Instant::now() >= deadline {
+                break Err(Error::new(
+                    "REMOTE_COMMAND_TIMEOUT",
+                    "workspace lease expired",
+                ));
+            }
             match receive.recv_timeout(INTERVAL) {
                 Ok(frame) if frame.kind == kind => return codec::result(&frame.body),
                 Ok(frame) => {
@@ -309,7 +322,7 @@ impl Channel {
         if let Ok(mut pending) = self.routing.pending.lock() {
             pending.remove(&id);
         }
-        if matches!(kind, 2 | 3 | 4 | 8 | 9 | 10 | FOLLOW)
+        if matches!(kind, LAZY | 2 | 3 | 4 | 8 | 9 | 10 | FOLLOW)
             && let Ok(frame) = Frame::encode(id, CANCEL, Vec::new())
         {
             let _ = self.writer.try_send(frame);

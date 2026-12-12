@@ -194,3 +194,40 @@ directory names atomically. Drift returns `FILE_CONFLICT`. Quiesce writers
 during apply because the final check and exchange are distinct system calls.
 Existing open descriptors still refer to old inodes. MCP actions `apply` and
 `discard` take `run_id`, as do requests `run.apply` and `run.discard`.
+
+## Lazy workspaces
+
+Run a short command against a local directory without pre-uploading its contents.
+
+```sh
+rhost run start gpu --lazy ./project --wait 30s --command 'cat input > output' --json
+```
+
+For `run.start` and MCP `rhost_run` action `start`, set `lazy` to the local directory
+and `wait_ms` to 1–300000. Use pgid containment. The workspace supplies the cwd
+and owns the channel, so omit cwd, tree, subdir, ephemeral and local egress.
+The Linux client (x86-64 or arm64 with procfs) indexes metadata for totals.
+The remote Linux helper requires usable `/dev/fuse` and `fusermount3`. A failed
+mount returns `UNSUPPORTED` before execution. No packages are installed.
+
+Only share a directory whose contents the destination may read. This includes
+hidden and Git-ignored files. The provider skips symlinks, special files, names
+`.env`, `.ssh`, `.aws` and the `.pem` suffix. Keep sources stable during the Run.
+The helper requests directory pages and 64 KiB file blocks over private RH02.
+Reads can include kernel read-ahead. The scratch cache and all workspace writes
+expire at leader exit, wait expiry, cancellation or disconnect. The monitor keeps
+running. Further workspace I/O can fail. Use a remote deadline to bound execution. Absolute paths and paths outside the mount still access
+the remote system. This feature provides no command sandbox.
+
+Read `data.receipt.workspace` on an exited start or poll. Compare `fetched_files`
+and `fetched_bytes` with `total_files` and `total_bytes`. Counts measure file
+payload and exclude metadata and framing. `changes` lists up to 256 additions,
+modifications and deletions with byte deltas. Check `truncated` and `incomplete`.
+Lease loss before leader exit marks the receipt incomplete. The receipt survives reconnect. There is no apply, discard or pull of workspace
+contents. Use a fresh Run key to execute again after local edits.
+
+The filesystem supports regular files, directory listing, mkdir, rmdir, reads,
+writes, truncation and unlink. Workflows requiring rename, links or extended
+attributes are outside this subset. Paths must be UTF-8. The client indexes up
+to one million entries, 128 levels and 4095 path bytes. The mount tracks up to
+131072 nodes and 262144 scratch blocks per Run.

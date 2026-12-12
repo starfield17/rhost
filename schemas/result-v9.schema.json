@@ -4437,7 +4437,6 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "ephemeral_id",
                 "exit_code",
                 "truncated",
                 "incomplete",
@@ -4486,10 +4485,36 @@
                         ]
                       },
                       "byte_delta": {
-                        "type": "integer",
-                        "minimum": -67108864,
-                        "maximum": 67108864
+                        "type": "integer"
                       }
+                    }
+                  }
+                },
+                "workspace": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "total_files",
+                    "total_bytes",
+                    "fetched_files",
+                    "fetched_bytes"
+                  ],
+                  "properties": {
+                    "total_files": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "total_bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fetched_files": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fetched_bytes": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   }
                 }
@@ -4507,7 +4532,32 @@
                     "const": true
                   }
                 }
-              }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "ephemeral_id"
+                  ],
+                  "properties": {
+                    "changes": {
+                      "items": {
+                        "properties": {
+                          "byte_delta": {
+                            "type": "integer",
+                            "minimum": -67108864,
+                            "maximum": 67108864
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "workspace"
+                  ]
+                }
+              ]
             }
           },
           "if": {
