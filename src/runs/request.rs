@@ -209,6 +209,20 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             wait_ms = p.wait_ms;
             (2, "run.start")
         }
+        "run.autopsy" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Autopsy {
+                generation: String,
+                run_id: String,
+            }
+            let p: Autopsy = parse(params)?;
+            generation(&p.generation)?;
+            key(&p.run_id)?;
+            body.text(&p.generation)?;
+            body.text(&p.run_id)?;
+            (20, "run.autopsy")
+        }
         "run.poll" => {
             let p: Poll = parse(params)?;
             generation(&p.generation)?;

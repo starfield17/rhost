@@ -10,6 +10,7 @@
 //! imported it. `main.rs` is a separate crate and cannot see `pub(crate)`, hence
 //! the plain `pub use`.
 
+pub(crate) mod boot;
 mod openssh;
 mod process;
 mod protocol;

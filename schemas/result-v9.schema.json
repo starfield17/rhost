@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/starfield17/rhost/schemas/result-v8.schema.json",
-  "title": "rhost result envelope v8",
+  "$id": "https://github.com/starfield17/rhost/schemas/result-v9.schema.json",
+  "title": "rhost result envelope v9",
   "type": "object",
   "required": [
     "schema_version",
@@ -13,7 +13,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": 8
+      "const": 9
     },
     "operation": {
       "enum": [
@@ -74,7 +74,10 @@
         "host.brief",
         "device.push",
         "device.pull",
-        "run.matrix"
+        "run.matrix",
+        "connection.observe",
+        "connection.wait",
+        "run.autopsy"
       ]
     },
     "ok": {
@@ -119,7 +122,7 @@
       "additionalProperties": false,
       "properties": {
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "operation": {
           "enum": [
@@ -352,7 +355,23 @@
                 },
                 "mode": {
                   "const": "raw"
+                },
+                "pane_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cursor": {
+                  "type": "string",
+                  "minLength": 1
                 }
+              },
+              "dependentRequired": {
+                "pane_id": [
+                  "cursor"
+                ],
+                "cursor": [
+                  "pane_id"
+                ]
               }
             },
             {
@@ -392,6 +411,14 @@
                 },
                 "truncated": {
                   "type": "boolean"
+                },
+                "pane_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "screen_digest": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
@@ -636,7 +663,8 @@
                 "PRECONDITION_REQUIRED",
                 "UNSUPPORTED_MEDIA",
                 "TREE_NOT_FOUND",
-                "TREE_MISMATCH"
+                "TREE_MISMATCH",
+                "SESSION_CONFLICT"
               ]
             },
             "message": {
@@ -798,7 +826,7 @@
               "type": "string"
             },
             "schema_version": {
-              "const": 8
+              "const": 9
             }
           }
         },
@@ -1595,25 +1623,120 @@
             }
           },
           "then": {
-            "properties": {
-              "data": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "sent"
-                    ],
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sent"
+                  ],
+                  "properties": {
+                    "sent": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "error": {
                     "properties": {
-                      "sent": {
-                        "const": true
+                      "code": {
+                        "const": "SESSION_CONFLICT"
                       }
                     }
                   }
-                ]
+                }
+              },
+              "then": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "sent",
+                      "session_id",
+                      "pane_id",
+                      "cursor",
+                      "next",
+                      "rows",
+                      "cols",
+                      "content",
+                      "truncated",
+                      "screen_digest"
+                    ],
+                    "properties": {
+                      "sent": {
+                        "const": false
+                      },
+                      "session_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pane_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "next": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "rows": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "cols": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      },
+                      "screen_digest": {
+                        "oneOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "error": {
+                    "properties": {
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "data": {
+                    "type": "null"
+                  }
+                }
               }
             }
           }
@@ -2368,7 +2491,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "operation": {
           "enum": [
@@ -2395,7 +2518,10 @@
             "run.wait",
             "run.read",
             "run.search",
-            "host.brief"
+            "host.brief",
+            "connection.observe",
+            "connection.wait",
+            "run.autopsy"
           ]
         },
         "ok": {
@@ -2528,7 +2654,7 @@
                 "properties": {
                   "schema_generations": {
                     "const": [
-                      8
+                      9
                     ]
                   },
                   "generation": {
@@ -3425,6 +3551,419 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "connection.observe"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "boot_id",
+                    "boot_id_source",
+                    "host_key_fingerprint",
+                    "os",
+                    "release",
+                    "machine",
+                    "reason"
+                  ],
+                  "properties": {
+                    "boot_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "boot_id_source": {
+                      "enum": [
+                        "procfs",
+                        "kern.bootsessionuuid",
+                        "kern.boottime",
+                        "unknown"
+                      ]
+                    },
+                    "host_key_fingerprint": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "os": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "release": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "machine": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "connection.wait"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "boot_id",
+                    "boot_id_source",
+                    "host_key_fingerprint",
+                    "os",
+                    "release",
+                    "machine",
+                    "reason",
+                    "until",
+                    "master_cleanup"
+                  ],
+                  "properties": {
+                    "boot_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "boot_id_source": {
+                      "enum": [
+                        "procfs",
+                        "kern.bootsessionuuid",
+                        "kern.boottime"
+                      ]
+                    },
+                    "host_key_fingerprint": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "os": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "release": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "machine": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reason": {
+                      "type": "null"
+                    },
+                    "until": {
+                      "enum": [
+                        "ssh",
+                        "shell",
+                        "helper"
+                      ]
+                    },
+                    "master_cleanup": {
+                      "enum": [
+                        "absent",
+                        "stopped",
+                        "removed",
+                        "unknown"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "run.autopsy"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "run",
+                    "live"
+                  ],
+                  "properties": {
+                    "run": {
+                      "$ref": "#/$defs/native/$defs/run"
+                    },
+                    "live": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "leader_pid",
+                            "partial",
+                            "processes",
+                            "links"
+                          ],
+                          "properties": {
+                            "leader_pid": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "partial": {
+                              "type": "boolean"
+                            },
+                            "processes": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "pid",
+                                  "ppid",
+                                  "pgid",
+                                  "comm",
+                                  "state",
+                                  "wchan",
+                                  "rss_kib"
+                                ],
+                                "properties": {
+                                  "pid": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "ppid": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "pgid": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "comm": {
+                                    "type": "string"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1
+                                  },
+                                  "wchan": {
+                                    "oneOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    ]
+                                  },
+                                  "rss_kib": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              "minItems": 1,
+                              "maxItems": 128
+                            },
+                            "links": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "pid",
+                                  "fd",
+                                  "kind",
+                                  "mode",
+                                  "inode",
+                                  "tcp",
+                                  "peer_pids"
+                                ],
+                                "properties": {
+                                  "pid": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "fd": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "socket",
+                                      "pipe"
+                                    ]
+                                  },
+                                  "mode": {
+                                    "enum": [
+                                      "read",
+                                      "write",
+                                      "both",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "inode": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "tcp": {
+                                    "oneOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "local",
+                                          "remote",
+                                          "state"
+                                        ],
+                                        "properties": {
+                                          "local": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "remote": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "state": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "peer_pids": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "integer",
+                                      "minimum": 1
+                                    },
+                                    "uniqueItems": true,
+                                    "maxItems": 128
+                                  }
+                                }
+                              },
+                              "maxItems": 512
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "live": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "run": {
+                        "properties": {
+                          "status": {
+                            "const": "exited"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "run": {
+                        "properties": {
+                          "status": {
+                            "const": "running"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
         }
       ],
       "$defs": {
@@ -3592,6 +4131,104 @@
                 "boolean",
                 "null"
               ]
+            },
+            "resources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rusage",
+                "memory_peak_bytes",
+                "memory_events",
+                "cpu_stat"
+              ],
+              "properties": {
+                "rusage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "user_usec",
+                    "system_usec",
+                    "max_rss_kib"
+                  ],
+                  "properties": {
+                    "user_usec": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "system_usec": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_rss_kib": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "memory_peak_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "memory_events": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "oom_kill",
+                    "high"
+                  ],
+                  "properties": {
+                    "oom_kill": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "high": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    }
+                  }
+                },
+                "cpu_stat": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "usage_usec",
+                    "user_usec",
+                    "system_usec"
+                  ],
+                  "properties": {
+                    "usage_usec": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "user_usec": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "system_usec": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
             }
           },
           "if": {
@@ -3611,6 +4248,9 @@
               "required": [
                 "completion"
               ]
+            },
+            "properties": {
+              "resources": false
             }
           },
           "allOf": [
@@ -5386,7 +6026,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "operation": {
           "const": "device.push"
@@ -5464,7 +6104,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "operation": {
           "const": "device.pull"
@@ -5541,7 +6181,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "operation": {
           "const": "run.matrix"

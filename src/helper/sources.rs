@@ -1,6 +1,7 @@
 //! Embedded sources are the only source-build authority, never remote packages.
 use sha2::{Digest, Sha256};
 pub const SOURCES: &[(&str, &str)] = &[
+    ("autopsy.c", include_str!("../../helper/autopsy.c")),
     ("cgroup.c", include_str!("../../helper/cgroup.c")),
     ("cgroup.h", include_str!("../../helper/cgroup.h")),
     ("changes.h", include_str!("../../helper/changes.h")),

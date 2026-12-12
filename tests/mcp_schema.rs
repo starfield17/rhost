@@ -16,6 +16,7 @@ const TOOLS: &[(&str, &[&str])] = &[
             "run.read",
             "run.search",
             "run.signal",
+            "run.autopsy",
             "run.list",
         ],
     ),
@@ -45,7 +46,14 @@ const TOOLS: &[(&str, &[&str])] = &[
     ),
     (
         "rhost_brief",
-        &["host.brief", "hosts", "doctor", "connection.status"],
+        &[
+            "host.brief",
+            "hosts",
+            "doctor",
+            "connection.status",
+            "connection.observe",
+            "connection.wait",
+        ],
     ),
     (
         "rhost_transfer",
@@ -84,9 +92,9 @@ fn input(tool: &str) -> Value {
 #[test]
 fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
 -> Result<(), Box<dyn std::error::Error>> {
-    let result: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
+    let result: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
     let fixtures: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/result-v8-valid.json"))?;
+        serde_json::from_str(include_str!("../tests/fixtures/result-v9-valid.json"))?;
     let full = jsonschema::validator_for(&result)?;
     let mut bytes = 0;
     for (tool, operations) in TOOLS {
@@ -119,7 +127,7 @@ fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
             assert!(!validator.is_valid(&extra), "{tool}: {operation}");
         }
         assert!(!validator.is_valid(
-            &json!({"schema_version":8,"operation":"unrelated","ok":false,"data":null,"error":null})
+            &json!({"schema_version":9,"operation":"unrelated","ok":false,"data":null,"error":null})
         ));
     }
     assert!(bytes < 20 * 1024, "advertised schemas occupy {bytes} bytes");
@@ -145,12 +153,14 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
             vec![
                 json!({"host":"gpu","action":"start","program":{"argv":["/bin/true"]}}),
                 json!({"host":"gpu","action":"watch","run_id":key,"wait_ms":1}),
+                json!({"host":"gpu","action":"autopsy","run_id":key}),
                 json!({"host":"gpu","action":"list"}),
                 json!({"action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
             ],
             vec![
                 json!({"host":"gpu"}),
                 json!({"host":"gpu","action":"poll"}),
+                json!({"host":"gpu","action":"autopsy"}),
                 json!({"host":"gpu","action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"watch","run_id":"bad"}),
             ],
@@ -191,11 +201,15 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
             "rhost_term",
             vec![
                 json!({"host":"gpu","action":"read","session":"debug"}),
+                json!({"host":"gpu","action":"read","session":"debug","contains":">>>","timeout_ms":100}),
+                json!({"host":"gpu","action":"send","session":"debug","key":"Enter","if_cursor":"s_ab@%2@80x24:42","if_tail_contains":">>>"}),
                 json!({"host":"gpu","action":"send","session":"debug","data":"x"}),
             ],
             vec![
                 json!({"host":"gpu"}),
                 json!({"host":"gpu","action":"attach","session":"debug"}),
+                json!({"host":"gpu","action":"read","session":"debug","mode":"screen","contains":">>>"}),
+                json!({"host":"gpu","action":"read","session":"debug","if_cursor":"old"}),
                 json!({"host":"gpu","action":"read","session":"debug","since":"earlier"}),
             ],
         ),
@@ -204,10 +218,14 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
             vec![
                 json!({"action":"hosts"}),
                 json!({"host":"gpu","action":"brief"}),
+                json!({"host":"gpu","action":"observe"}),
+                json!({"host":"gpu","action":"wait","after_boot":"00000000-0000-0000-0000-000000000001","until":"helper"}),
                 json!({"host":"gpu","action":"doctor","refresh":true}),
             ],
             vec![
                 json!({"action":"brief"}),
+                json!({"host":"gpu","action":"wait"}),
+                json!({"host":"gpu","action":"observe","until":"shell"}),
                 json!({"host":"gpu","action":"hosts"}),
                 json!({"action":"hosts","refresh":true}),
             ],

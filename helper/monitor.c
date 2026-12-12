@@ -1,4 +1,7 @@
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include <sys/resource.h>
 #include "state.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -142,10 +145,18 @@ void rh_monitor(int directory,int lock,rh_start *q,rh_cgroup *group,int startup)
             if(observed<0 && errno!=EINTR)goto lost;
             if(observed==0 && info.si_pid==child) {
                 controlling=0;
-                int code;pid_t reaped;
-                do {reaped=waitpid(child,&code,0);}while(reaped<0 && errno==EINTR);
+                int code;pid_t reaped;struct rusage usage;
+                do {reaped=wait4(child,&code,0,&usage);}while(reaped<0 && errno==EINTR);
                 if(reaped!=child)goto lost;
                 status.state=4;
+                status.measured=7;
+                status.metrics[RH_USER]=(uint64_t)usage.ru_utime.tv_sec*1000000+usage.ru_utime.tv_usec;
+                status.metrics[RH_SYSTEM]=(uint64_t)usage.ru_stime.tv_sec*1000000+usage.ru_stime.tv_usec;
+                status.metrics[RH_RSS]=(uint64_t)usage.ru_maxrss;
+#ifdef __APPLE__
+                status.metrics[RH_RSS]/=1024;
+#endif
+                if(q->cgroup)rh_cgroup_metrics(group,&status);
                 if(WIFEXITED(code)){status.completion=1;status.value=(unsigned)WEXITSTATUS(code);}
                 else if(WIFSIGNALED(code)){status.completion=2;status.value=(unsigned)WTERMSIG(code);}
                 else goto lost;
@@ -192,6 +203,10 @@ void rh_monitor(int directory,int lock,rh_start *q,rh_cgroup *group,int startup)
                 unsigned char tag=0,answer=0;
                 ssize_t received=read(clients[i],&tag,1);
                 if(received<0 && (errno==EAGAIN || errno==EWOULDBLOCK) && rh_millis()<client_deadlines[i])continue;
+                if(received==1 && tag==5 && controlling) {
+                    rh_members(clients[i],child,q->cgroup?group:NULL);
+                    close(clients[i]);clients[i]=-1;continue;
+                }
                 if(received==1 && tag==4) {
                     answer=1;
                     if(write(clients[i],&answer,1)==1){subscriptions[i]=1;delivered[i]=revision;continue;}

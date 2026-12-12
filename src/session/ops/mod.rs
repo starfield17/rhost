@@ -24,7 +24,7 @@ pub use lifecycle::{Info, Recover, close, list, recover};
 
 pub(super) use create::create_observed;
 pub(super) use exec::exec_observed;
-pub(super) use io::{read_observed_until, screen_observed, send_observed};
+pub(super) use io::{read_observed_until, screen_observed, send_observed, wait_contains};
 pub(crate) use lifecycle::list_bounded;
 pub(super) use lifecycle::{close_observed, list_observed, recover_observed};
 

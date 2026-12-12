@@ -65,6 +65,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
             data,
             key,
             enter,
+            guard,
         } => (
             host,
             Request::Send {
@@ -72,10 +73,12 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
                 data,
                 key,
                 enter,
+                guard,
             },
         ),
         Session::Read {
             until,
+            contains,
             host,
             session,
             mode,
@@ -86,6 +89,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
             host,
             Request::Read {
                 until,
+                contains,
                 session,
                 mode,
                 offset,
@@ -128,6 +132,7 @@ pub fn run(sink: &mut Sink, client: &Client, command: Session, json: bool) -> u8
 }
 fn status(outcome: &Outcome, host: &str) -> u8 {
     match outcome {
+        Outcome::Conflict(_) => 255,
         Outcome::Created(value) => match &value.error {
             Some(error) => Failure::from_error("session.create", host, error.clone()).status(),
             None => 0,
@@ -178,6 +183,10 @@ fn human(sink: &mut Sink, outcome: &Outcome) {
             ),
         },
         Outcome::Sent => sink.line("sent"),
+        Outcome::Conflict(value) => {
+            warn("rhost: SESSION_CONFLICT: guard changed, input was not sent");
+            sink.line(&value.to_string());
+        }
         Outcome::Read(value) => render::session_output(sink, value.content(), value.truncated()),
         Outcome::Recovered(value) => match &value.failure {
             Some(error) => warn(&format!("rhost: {}: {}", error.code, error.message)),

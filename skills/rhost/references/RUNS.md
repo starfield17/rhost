@@ -132,3 +132,9 @@ rhost run prune gpu --generation '<generation>' --json
 
 - **Safe deduplication**: an uncertain submission can be retried *only* with the exact same still-valid `(generation, key, payload)`. A modified payload returns `IDEMPOTENCY_CONFLICT`; after expiry, poll the existing Run instead of resubmitting. Replacing/restoring the remote namespace invalidates old deduplication history.
 - **Listing & pruning**: `run list` returns a paginated `{items, next_cursor}` object (1–256 items/page). `run prune` removes only eligible expired completed records; there is no background GC or auto-restart. See [FILES.md](FILES.md#state-discovery-and-retention) for full namespace usage and prune previews.
+
+## Live autopsy and terminal resources
+
+`rhost run autopsy gpu "$run_id" --json` samples Linux process membership, parent IDs, resident memory, wait channels and pipe or socket descriptors. Match `data.live.links[].peer_pids` against `data.live.processes[].pid`. TCP addresses use kernel hexadecimal notation. Open descriptors identify possible peers. The snapshot cannot prove a particular blocking syscall. It covers at most 128 processes and 512 descriptors. Check `partial` for limits or inaccessible entries. PGID sampling excludes descendants that left the group.
+
+After leader exit, `live` is null. `data.run.resources.rusage` records CPU microseconds and peak RSS in KiB. Delegated cgroup Runs also report available `memory_peak_bytes`, `memory_events.oom_kill`, `memory_events.high` and `cpu_stat` at leader exit. Unavailable counters are null. A signal alone cannot establish an OOM kill.

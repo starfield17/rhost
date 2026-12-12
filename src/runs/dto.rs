@@ -11,7 +11,7 @@ pub fn bind(
     generation: Option<&str>,
     key: Option<&str>,
 ) -> Result<(), Error> {
-    if matches!(kind, 2 | 3 | 9..=11 | 13)
+    if matches!(kind, 2 | 3 | 9..=11 | 13 | 20)
         && (data["run"]["generation"].as_str() != generation
             || data["run"]["run_id"].as_str() != key)
     {
@@ -53,6 +53,9 @@ fn record(r: &mut Reader<'_>, mux: bool) -> Result<Value, Error> {
             (2, 1..) => json!({"signal":n}),
             _ => return Err(protocol("invalid completion")),
         };
+        if let Some(resources) = super::autopsy::resources(r)? {
+            value["resources"] = resources;
+        }
     }
     let (mode, population) = if mux {
         match (r.byte()?, r.byte()?) {
@@ -101,7 +104,11 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                 crate::domain::BootId::new(boot.clone())
                     .map_err(|_| protocol("invalid namespace boot identity"))?;
             }
-            json!({"schema_generations":[8],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
+            json!({"schema_generations":[9],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
+        }
+        20 => {
+            let run = record(&mut r, true)?;
+            super::autopsy::snapshot(&mut r, run)?
         }
         2 | 3 => {
             json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false})

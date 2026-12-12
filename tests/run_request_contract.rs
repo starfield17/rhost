@@ -2,14 +2,14 @@
 use serde_json::{Value, json};
 
 fn validator() -> jsonschema::Validator {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v8.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v9.schema.json"))
         .unwrap_or_else(|error| panic!("schema JSON: {error}"));
     jsonschema::validator_for(&schema).unwrap_or_else(|error| panic!("schema: {error}"))
 }
 
 fn start() -> Value {
     json!({
-        "schema_version": 8, "operation": "run.start", "host": "gpu",
+        "schema_version": 9, "operation": "run.start", "host": "gpu",
         "params": {
             "generation": "a".repeat(32),
             "key": format!("2000000000-{}", "b".repeat(64)),
@@ -98,6 +98,7 @@ fn control_and_observation_requests_do_not_accept_launch_payloads() {
         "metadata",
         "run.list",
         "run.prune",
+        "run.autopsy",
         "run.poll",
         "run.signal",
     ] {
@@ -105,14 +106,14 @@ fn control_and_observation_requests_do_not_accept_launch_payloads() {
         if operation != "metadata" {
             params["generation"] = json!("a".repeat(32));
         }
-        if matches!(operation, "run.poll" | "run.signal") {
+        if matches!(operation, "run.poll" | "run.signal" | "run.autopsy") {
             params["run_id"] = json!(format!("2000000000-{}", "b".repeat(64)));
         }
         if operation == "run.signal" {
             params["signal"] = json!("TERM");
         }
         let mut request =
-            json!({"schema_version": 8, "operation": operation, "host": "gpu", "params": params});
+            json!({"schema_version": 9, "operation": operation, "host": "gpu", "params": params});
         assert!(schema.is_valid(&request), "{request}");
         request["params"]["program"] = json!({"argv": ["echo"]});
         assert!(!schema.is_valid(&request));

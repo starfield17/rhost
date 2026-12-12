@@ -44,6 +44,7 @@ impl Default for Config {
 #[derive(Clone)]
 pub struct Client {
     cfg: Config,
+    probe: bool,
 }
 
 fn never() -> bool {
@@ -52,7 +53,14 @@ fn never() -> bool {
 
 impl Client {
     pub fn new(cfg: Config) -> Self {
-        Self { cfg }
+        Self { cfg, probe: false }
+    }
+
+    pub(crate) fn boot_probe(&self) -> Self {
+        let mut client = self.clone();
+        client.probe = true;
+        client.cfg.log_level = "DEBUG1".into();
+        client
     }
 
     pub fn config(&self) -> &Config {
@@ -76,7 +84,7 @@ impl Client {
     /// reuse depends on these being the only ones (AGENTS.md §5). `scp` takes
     /// them directly and `rsync` carries them inside a single `-e` string.
     pub fn options(&self, fresh: bool) -> Vec<String> {
-        let (master, persist, path) = if fresh {
+        let (master, persist, path) = if fresh || self.probe {
             ("no", "no", "none")
         } else {
             (
@@ -100,6 +108,16 @@ impl Client {
                 self.cfg.connect_timeout.as_secs().max(1)
             ),
         ];
+        if self.probe {
+            for option in [
+                "StrictHostKeyChecking=yes",
+                "UpdateHostKeys=no",
+                "CheckHostIP=no",
+                "FingerprintHash=sha256",
+            ] {
+                options.extend(["-o".into(), option.into()]);
+            }
+        }
         if self.cfg.batch_mode {
             // Never prompt: agents run non-interactively. Authentication must
             // come from keys or ssh-agent.
@@ -188,7 +206,7 @@ impl Client {
         stdout: &mut dyn Stream,
         stderr: &mut dyn Stream,
     ) -> Result<Run, config::UnsafeLocalState> {
-        if !call.fresh {
+        if !call.fresh && !self.probe {
             config::ensure_control_dir()?;
         }
         let args = self.exec_argv(call.target, call.remote_command, call.fresh);
@@ -290,7 +308,7 @@ impl Client {
     fn control_probe(&self, args: &[String]) -> (String, Option<i32>) {
         self.control_probe_observed(args, &never)
     }
-    fn control_probe_observed(
+    pub(super) fn control_probe_observed(
         &self,
         args: &[String],
         cancelled: &dyn Fn() -> bool,

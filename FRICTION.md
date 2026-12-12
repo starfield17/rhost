@@ -30,6 +30,18 @@ Format:
 
 ## Open
 
+## 2026-12-12 — Changeset prune refused at the expiry boundary
+
+- Constraint: the prune test waits for the expiry second with Rust SystemTime.
+  The helper compares its durable clock high-water against C time(NULL).
+- What happened: one Linux smoke run returned FILE_CONFLICT for an applied,
+  inactive changeset with no pending cleanup. The same case passed in the full
+  gate. A separate clock probe observed time(NULL) lag CLOCK_REALTIME by
+  under a millisecond across four second boundaries.
+- Current workaround: none. The assertion, selector and timing remain unchanged.
+- Proposed resolution: trace both clocks during prune to confirm the boundary
+  race before changing the shared Run and changeset clock source.
+
 ## 2026-10-28 — candidate installation failed once in parallel CLI acceptance
 
 - Constraint: real candidate failures must be explained without weakening

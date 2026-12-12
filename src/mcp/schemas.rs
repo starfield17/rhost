@@ -53,7 +53,7 @@ pub(super) fn output(operations: &[&str]) -> Value {
         "additionalProperties":false,
         "required":["schema_version","operation","ok","data","error"],
         "properties":{
-            "schema_version":{"const":8},
+            "schema_version":{"const":9},
             "operation":{"enum":operations},
             "ok":{"type":"boolean"},
             "host":{"type":["string","null"]},
@@ -130,7 +130,8 @@ pub(super) fn run() -> Value {
             (
                 "action",
                 choice(&[
-                    "start", "matrix", "wait", "watch", "read", "search", "signal", "list",
+                    "start", "matrix", "wait", "watch", "read", "search", "autopsy", "signal",
+                    "list",
                 ]),
             ),
             ("generation", json!({"type":"string","pattern":GENERATION})),
@@ -174,6 +175,7 @@ pub(super) fn run() -> Value {
         ],
         &["action"],
     );
+    schema["allOf"] = json!([{"if":{"properties":{"action":{"const":"autopsy"}}},"then":{"required":["run_id"]}}]);
     schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});
     schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"timeout_ms":int(0,300000)}});
     schema["else"] = json!({"required":["host"],"properties":{"hosts":false,"wait":false},
@@ -298,7 +300,7 @@ pub(super) fn find() -> Value {
     )
 }
 pub(super) fn term() -> Value {
-    object(
+    let mut schema = object(
         vec![
             ("host", nonempty()),
             (
@@ -329,13 +331,22 @@ pub(super) fn term() -> Value {
                 ]),
             ),
             ("enter", boolean()),
+            ("if_cursor", nonempty()),
+            ("if_screen", nonempty()),
+            ("if_tail_contains", nonempty()),
+            ("contains", nonempty()),
             ("since", json!({"oneOf":[int_min(0), {"const":"last"}]})),
             ("tail", int_min(0)),
             ("until", int_min(0)),
             ("mode", choice(&["raw", "screen"])),
         ],
         &["host", "action"],
-    )
+    );
+    schema["allOf"] = json!([
+        {"if":{"required":["contains"]},"then":{"properties":{"action":{"const":"read"},"mode":{"const":"raw"},"since":false,"tail":false,"until":false}}},
+        {"if":{"properties":{"action":{"const":"send"}}},"else":{"properties":{"if_cursor":false,"if_tail_contains":false,"if_screen":false}}}
+    ]);
+    schema
 }
 pub(super) fn brief() -> Value {
     let mut schema = object(
@@ -343,14 +354,26 @@ pub(super) fn brief() -> Value {
             ("host", nonempty()),
             (
                 "action",
-                choice(&["brief", "hosts", "doctor", "connection_status"]),
+                choice(&[
+                    "brief",
+                    "hosts",
+                    "doctor",
+                    "connection_status",
+                    "observe",
+                    "wait",
+                ]),
             ),
+            ("after_boot", nonempty()),
+            ("expect_host_key", nonempty()),
+            ("until", choice(&["ssh", "shell", "helper"])),
             ("refresh", boolean()),
             ("max_instructions_bytes", int(0, 32768)),
             ("timeout_ms", int_min(0)),
         ],
         &[],
     );
+    schema["allOf"] = json!([{"if":{"required":["action"],"properties":{"action":{"const":"wait"}}},
+        "then":{"required":["after_boot"]},"else":{"properties":{"after_boot":false,"expect_host_key":false,"until":false}}}]);
     schema["if"] = json!({"required":["action"],"properties":{"action":{"const":"hosts"}}});
     schema["then"] = json!({"properties":{"host":false,"refresh":false,"max_instructions_bytes":false,"timeout_ms":false}});
     schema["else"] = json!({"required":["host"]});

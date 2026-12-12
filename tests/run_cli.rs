@@ -71,7 +71,7 @@ impl Fixture {
         assert!(output.stderr.is_empty(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|e| panic!("response: {e}: {output:?}"));
-        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))
+        let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))
             .unwrap_or_else(|e| panic!("schema: {e}"));
         let validator =
             jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("validator: {e}"));
@@ -84,7 +84,7 @@ impl Fixture {
 #[test]
 fn cancelling_an_observer_preserves_the_remote_run() {
     let f = Fixture::new();
-    let envelope = |operation: &str, params: Value| json!({"schema_version":8,"operation":operation,"host":"gpu","params":params});
+    let envelope = |operation: &str, params: Value| json!({"schema_version":9,"operation":operation,"host":"gpu","params":params});
     let prepared = f.request(&envelope("helper.prepare", json!({})));
     let generation = prepared["data"]["generation"].clone();
     let expiry = prepared["data"]["remote_time_unix"]
@@ -142,7 +142,7 @@ impl Drop for Fixture {
 #[test]
 fn public_requests_recover_completed_runs_and_refuse_a_changed_retry() {
     let f = Fixture::new();
-    let envelope = |operation: &str, params: Value| json!({"schema_version":8,"operation":operation,"host":"gpu","params":params});
+    let envelope = |operation: &str, params: Value| json!({"schema_version":9,"operation":operation,"host":"gpu","params":params});
     let prepared = f.request(&envelope("helper.prepare", json!({})));
     assert_eq!(prepared["ok"], true, "{prepared}");
     let generation = prepared["data"]["generation"].clone();
@@ -172,7 +172,7 @@ fn public_requests_recover_completed_runs_and_refuse_a_changed_retry() {
 }
 
 fn message(operation: &str, params: Value) -> Value {
-    json!({"schema_version":8,"operation":operation,"host":"gpu","params":params})
+    json!({"schema_version":9,"operation":operation,"host":"gpu","params":params})
 }
 fn namespace(f: &Fixture) -> (Value, u64) {
     let v = f.request(&message("helper.prepare", json!({})));
@@ -367,4 +367,45 @@ fn monitor_death_never_authorizes_a_duplicate_or_saved_pid_signal() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     panic!("orphaned fixture child did not exit");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn autopsy_links_live_pipe_ends_and_retains_terminal_usage() {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let mut params = launch(&f, &g, expiry, "sleep 10 | cat");
+    params["wait_ms"] = 250.into();
+    let key = params["key"].clone();
+    let target = json!({"generation":g,"run_id":key});
+    let started = f.request(&message("run.start", params));
+    assert_eq!(started["data"]["run"]["status"], "running", "{started}");
+    let live = f.request(&message("run.autopsy", target.clone()));
+    let evidence = &live["data"]["live"];
+    assert!(
+        evidence["processes"]
+            .as_array()
+            .is_some_and(|ps| ps.len() >= 2),
+        "{live}"
+    );
+    assert!(
+        evidence["links"].as_array().is_some_and(|links| links
+            .iter()
+            .any(|link| link["kind"] == "pipe"
+                && link["mode"] == "read"
+                && link["peer_pids"].as_array().is_some_and(|p| !p.is_empty()))),
+        "{live}"
+    );
+    let signalled = f.request(&message(
+        "run.signal",
+        json!({"generation":g,"run_id":key,"signal":"KILL"}),
+    ));
+    assert_eq!(signalled["ok"], true);
+    let done = finished(&f, &g, &key);
+    assert_eq!(done["run"]["completion"]["signal"], 9);
+    assert!(done["run"]["resources"]["rusage"]["max_rss_kib"].is_u64());
+    assert!(done["run"]["resources"]["memory_peak_bytes"].is_null());
+    let terminal = f.request(&message("run.autopsy", target));
+    assert_eq!(terminal["data"]["run"], done["run"]);
+    assert!(terminal["data"]["live"].is_null());
 }

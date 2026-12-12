@@ -1,5 +1,6 @@
 //! Recoverable Runs and structured requests; no durable local registry.
 mod assist;
+mod autopsy;
 pub mod command;
 mod dto;
 #[cfg(test)]
@@ -98,18 +99,18 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
         .with_cancellation(cancelled)
         .with_boot_guard(boot_guard);
     let mut binding = crate::helper::Reader::new(&prepared.body.0);
-    let expected_generation = if (2..=6).contains(&prepared.kind) {
+    let expected_generation = if matches!(prepared.kind, 2..=6 | 20) {
         Some(binding.text()?)
     } else {
         None
     };
-    let expected_key = if matches!(prepared.kind, 2 | 3 | 5) {
+    let expected_key = if matches!(prepared.kind, 2 | 3 | 5 | 20) {
         Some(binding.text()?)
     } else {
         None
     };
     // Keep the RH01 default start path and its historical key fingerprint.
-    let mux = !matches!(prepared.kind, 7 | 8)
+    let mux = !matches!(prepared.kind, 7 | 8 | 20)
         && (prepared.kind != 2 || prepared.cgroup || pool.is_some());
     let reply = if mux {
         helper

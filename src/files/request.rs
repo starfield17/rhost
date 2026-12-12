@@ -396,7 +396,7 @@ impl RequestOutcome {
             }
             value
         });
-        json!({"schema_version":8,"operation":operation,"host":host,"ok":error.is_none(),"data":self.data,"error":error})
+        json!({"schema_version":9,"operation":operation,"host":host,"ok":error.is_none(),"data":self.data,"error":error})
     }
     pub fn done(data: Value) -> Self {
         Self { data, error: None }

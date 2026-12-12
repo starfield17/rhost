@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "rhost structured request v8",
+  "title": "rhost structured request v9",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,7 +10,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 8
+      "const": 9
     },
     "operation": {
       "enum": [
@@ -57,7 +57,10 @@
         "fs.sync",
         "device.push",
         "device.pull",
-        "run.matrix"
+        "run.matrix",
+        "connection.observe",
+        "connection.wait",
+        "run.autopsy"
       ]
     },
     "host": {
@@ -608,6 +611,24 @@
               },
               "enter": {
                 "type": "boolean"
+              },
+              "if_cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^[^\\u0000\\r\\n]+$"
+              },
+              "if_screen": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^[^\\u0000\\r\\n]+$"
+              },
+              "if_tail_contains": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000\\r\\n]+$"
               }
             },
             "required": [
@@ -699,6 +720,12 @@
                   "raw",
                   "screen"
                 ]
+              },
+              "contains": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000\\r\\n]+$"
               }
             },
             "required": [
@@ -757,6 +784,23 @@
                       "minimum": 4,
                       "maximum": 262144
                     }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "contains"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "mode": {
+                      "const": "raw"
+                    },
+                    "since": false,
+                    "tail": false,
+                    "until": false
                   }
                 }
               }
@@ -1233,6 +1277,115 @@
           "if_boot_id": false,
           "host": false
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "connection.observe"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854,
+                "description": "Milliseconds; zero uses the operation default."
+              }
+            }
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "connection.wait"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "after_boot"
+            ],
+            "properties": {
+              "after_boot": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|time-[0-9]+)$"
+              },
+              "expect_host_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "until": {
+                "enum": [
+                  "ssh",
+                  "shell",
+                  "helper"
+                ]
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854,
+                "description": "Milliseconds; zero uses the operation default."
+              }
+            }
+          },
+          "if_boot_id": false
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "run.autopsy"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id"
+            ],
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/generation"
+              },
+              "run_id": {
+                "$ref": "#/$defs/key"
+              }
+            }
+          }
+        },
+        "required": [
+          "host"
+        ]
       }
     }
   ],
@@ -2648,5 +2801,5 @@
       }
     }
   },
-  "$id": "https://github.com/starfield17/rhost/schemas/request-v8.schema.json"
+  "$id": "https://github.com/starfield17/rhost/schemas/request-v9.schema.json"
 }

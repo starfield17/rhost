@@ -1,4 +1,4 @@
-//! The schema-v8 view of a session.
+//! The schema-v9 view of a session.
 //!
 //! Two of these carry partial data on failure, because the session's *state* is
 //! the answer: an exec that timed out and a recover that found a program still
@@ -58,7 +58,7 @@ pub fn session_created<'a>(
     info: &'a app_session::Info,
 ) -> Envelope<SessionInfoDto<'a>> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.create",
         ok: true,
         host: Some(host.into()),
@@ -80,7 +80,7 @@ pub fn session_create_failure<'a>(
         .map(|failure| error(failure.code, &failure.message, failure.retryable))
         .unwrap_or_else(|| error("INTERNAL", "missing create failure", false));
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.create",
         ok: false,
         host: Some(host.into()),
@@ -100,7 +100,7 @@ pub struct SessionsDto<'a> {
 
 pub fn sessions<'a>(host: &str, rows: &'a [app_session::Info]) -> Envelope<SessionsDto<'a>> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.list",
         ok: true,
         host: Some(host.into()),
@@ -128,7 +128,7 @@ pub fn session_exec<'a>(
         .map(|(code, message, retryable)| error(code, &message, retryable));
     let capture = &result.output().0;
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.exec",
         ok: failure.is_none(),
         host: Some(host.into()),
@@ -208,6 +208,10 @@ fn busy_message(foreground: Option<&str>) -> String {
 
 #[derive(Debug, Serialize)]
 pub struct RawReadDto<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pane_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<String>,
     session_id: &'a str,
     session_ref: &'a str,
     mode: &'static str,
@@ -220,6 +224,10 @@ pub struct RawReadDto<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct ScreenReadDto<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pane_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen_digest: Option<&'a str>,
     session_id: &'a str,
     session_ref: &'a str,
     mode: &'static str,
@@ -241,6 +249,11 @@ pub enum SessionReadDto<'a> {
 pub fn session_read<'a>(host: &str, result: &'a app_session::Read) -> Envelope<SessionReadDto<'a>> {
     let data = match result {
         app_session::Read::Raw(value) => SessionReadDto::Raw(RawReadDto {
+            pane_id: value.pane.as_deref(),
+            cursor: value
+                .pane
+                .as_ref()
+                .map(|pane| format!("{pane}:{}", value.next)),
             session_id: &value.id,
             session_ref: &value.reference,
             mode: "raw",
@@ -251,6 +264,8 @@ pub fn session_read<'a>(host: &str, result: &'a app_session::Read) -> Envelope<S
             more: value.next < value.size,
         }),
         app_session::Read::Screen(value) => SessionReadDto::Screen(ScreenReadDto {
+            pane_id: value.pane.as_deref(),
+            screen_digest: value.digest.as_deref(),
             session_id: &value.id,
             session_ref: &value.reference,
             mode: "screen",
@@ -261,7 +276,7 @@ pub fn session_read<'a>(host: &str, result: &'a app_session::Read) -> Envelope<S
         }),
     };
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.read",
         ok: true,
         host: Some(host.into()),
@@ -293,7 +308,7 @@ pub fn session_recover<'a>(
     };
     match &result.failure {
         None => Envelope {
-            schema_version: 8,
+            schema_version: 9,
             operation: "session.recover",
             ok: true,
             host: Some(host.into()),
@@ -301,7 +316,7 @@ pub fn session_recover<'a>(
             error: None,
         },
         Some(failure) => Envelope {
-            schema_version: 8,
+            schema_version: 9,
             operation: "session.recover",
             ok: false,
             host: Some(host.into()),
@@ -320,7 +335,7 @@ pub struct SessionSentDto {
 /// the whole claim, and it is only made after the helper confirmed the paste.
 pub fn session_sent(host: &str) -> Envelope<SessionSentDto> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.send",
         ok: true,
         host: Some(host.into()),
@@ -336,7 +351,7 @@ pub struct SessionClosedDto {
 
 pub fn session_closed(host: &str) -> Envelope<SessionClosedDto> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "session.close",
         ok: true,
         host: Some(host.into()),

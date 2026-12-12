@@ -5,7 +5,7 @@ use super::shared::FIELD_CAPTURE;
 use crate::remote::Error;
 use crate::remote::Observation;
 use crate::session::remote::scripts::ReadOffset as ScriptOffset;
-use crate::session::{self, SendKind};
+use crate::session::{self, Guard, SendKind, condition};
 use crate::shell;
 use crate::transport::Client;
 use std::time::Duration;
@@ -53,14 +53,21 @@ pub struct SendOptions<'a> {
 /// Injects raw input or one control key. There is no completion boundary: this is
 /// the path for a program that owns the pane.
 pub fn send(client: &Client, options: &SendOptions<'_>, timeout: Duration) -> Result<(), Error> {
-    send_observed(&Observation::new(client, &|| false), options, timeout)
+    send_observed(
+        &Observation::new(client, &|| false),
+        options,
+        timeout,
+        &Guard::default(),
+    )
+    .map(|_| ())
 }
 
 pub(in crate::session) fn send_observed(
     observation: &Observation<'_>,
     options: &SendOptions<'_>,
     timeout: Duration,
-) -> Result<(), Error> {
+    guard: &Guard,
+) -> Result<Option<serde_json::Value>, Error> {
     // An empty `--data` is not a payload: the reference refuses it rather than
     // pasting nothing and calling that a send.
     let data = options.data.filter(|value| !value.is_empty());
@@ -74,6 +81,7 @@ pub(in crate::session) fn send_observed(
                 SendKind::Data
             },
             data,
+            guard,
         ),
         (None, Some(key)) => {
             if options.enter {
@@ -88,7 +96,7 @@ pub(in crate::session) fn send_observed(
                     format!("unsupported key {key}"),
                 ));
             }
-            session::send_script(options.session, SendKind::Key, key)
+            session::send_script(options.session, SendKind::Key, key, guard)
         }
         _ => {
             return Err(Error::new(
@@ -101,18 +109,22 @@ pub(in crate::session) fn send_observed(
     if let Some(failure) = helper_failure(&stdout) {
         return Err(session_error(failure));
     }
-    if !stdout.contains("RHOST_OK=sent") {
+    if stdout.starts_with("RHOST_CONFLICT=") {
+        return condition::conflict(&stdout).map(Some);
+    }
+    if stdout.trim() != "RHOST_OK=sent" {
         return Err(Error::new(
             "SESSION_UNHEALTHY",
             "injected input was not confirmed; inspect the pane before retrying",
         ));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// One page of a session's output log, with the cursor that follows it.
 #[derive(Debug, Clone)]
 pub struct RawRead {
+    pub pane: Option<String>,
     pub id: String,
     pub reference: String,
     pub from: u64,
@@ -124,6 +136,8 @@ pub struct RawRead {
 /// The rendered pane, as tmux currently draws it.
 #[derive(Debug, Clone)]
 pub struct ScreenRead {
+    pub pane: Option<String>,
+    pub digest: Option<String>,
     pub id: String,
     pub reference: String,
     pub content: String,
@@ -250,7 +264,55 @@ pub(in crate::session) fn read_observed_until(
         script=script.replace("size=$((size))\n",&format!("size=$((size))\n[ {end} -le \"$size\" ] || {{ echo RHOST_ERR=protocol; exit 0; }}\nsize={end}\n"));
     }
     let stdout = run_helper(observation, host, &script, timeout, FIELD_CAPTURE)?;
-    let result = session::parse_read(&stdout).map_err(session_error)?;
+    raw_page(&stdout, host, reference, canonical, None)
+}
+
+pub(in crate::session) fn wait_contains(
+    observation: &Observation<'_>,
+    host: &str,
+    reference: &str,
+    pattern: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Read, Error> {
+    let script = session::remote::scripts::read_condition(
+        reference,
+        ScriptOffset::Tail(max_bytes as u64),
+        max_bytes,
+        Some((pattern, timeout)),
+    );
+    let (code, stdout, _) = observation.run(host, &script, timeout, FIELD_CAPTURE)?;
+    if code != 0 {
+        return Err(session_error(session::HelperFailure::Protocol));
+    }
+    if stdout.trim() == "RHOST_ERR=timeout" {
+        return Err(
+            Error::new("REMOTE_COMMAND_TIMEOUT", "terminal pattern did not appear").retryable(),
+        );
+    }
+    raw_page(&stdout, host, reference, None, Some((pattern, max_bytes)))
+}
+
+fn raw_page(
+    stdout: &str,
+    host: &str,
+    reference: &str,
+    canonical: Option<String>,
+    expected: Option<(&str, usize)>,
+) -> Result<Read, Error> {
+    let (pane, body) = condition::pane(stdout)?;
+    let result = session::parse_read(body).map_err(session_error)?;
+    if let Some((pattern, max_bytes)) = expected
+        && (pane.is_none()
+            || result.data.len() > max_bytes
+            || result.next != result.size
+            || !result
+                .data
+                .windows(pattern.len())
+                .any(|w| w == pattern.as_bytes()))
+    {
+        return Err(session_error(session::HelperFailure::Protocol));
+    }
     if canonical.is_some_and(|id| id != result.id) {
         return Err(session_error(session::HelperFailure::Protocol));
     }
@@ -270,6 +332,7 @@ pub(in crate::session) fn read_observed_until(
     // not turn a successful read into a remote failure.
     crate::caller::observe_session(host, &result.id, next);
     Ok(Read::Raw(RawRead {
+        pane,
         id: result.id,
         reference: reference.to_string(),
         from: result.from,
@@ -290,7 +353,9 @@ pub(in crate::session) fn screen_observed(
 ) -> Result<Read, Error> {
     let script = session::read_screen_script(reference, max_bytes);
     let stdout = run_helper(observation, host, &script, timeout, FIELD_CAPTURE)?;
-    let result = session::parse_screen(&stdout).map_err(session_error)?;
+    let (pane, body) = condition::pane(&stdout)?;
+    let result = session::parse_screen(body).map_err(session_error)?;
+    let digest = condition::digest(pane.as_deref(), &result);
     if result.data.len() > max_bytes || result.rows == 0 || result.cols == 0 {
         return Err(session_error(session::HelperFailure::Protocol));
     }
@@ -304,6 +369,8 @@ pub(in crate::session) fn screen_observed(
         truncated = true;
     }
     Ok(Read::Screen(ScreenRead {
+        pane,
+        digest,
         id: result.id,
         reference: reference.to_string(),
         content: shell::strip_ansi(&String::from_utf8_lossy(&data)),

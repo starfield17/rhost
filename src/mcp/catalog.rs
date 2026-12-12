@@ -47,7 +47,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
     if profile.core() {
         tools.push(tool(
             "rhost_exec",
-            "Run one foreground shell command on an SSH host and return the schema-v8 exec envelope with exit status, stdout and stderr.",
+            "Run one foreground shell command on an SSH host and return the schema-v9 exec envelope with exit status, stdout and stderr.",
             exec(),
             annotations(false, true, false, true),
             &["exec"],
@@ -55,7 +55,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_run",
-            "Start or inspect a recoverable detached Run. action selects start|matrix|wait|watch|read|search|signal|list; start accepts program, cwd or tree, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs. Matrix launches from the same pinned tree across hosts.",
+            "Start or inspect a recoverable detached Run. action selects start|matrix|wait|watch|autopsy|read|search|signal|list; start accepts program, cwd or tree, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs. Matrix launches from the same pinned tree across hosts.",
             run(),
             annotations(false, true, false, true),
             &[
@@ -66,6 +66,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
                 "run.read",
                 "run.search",
                 "run.signal",
+                "run.autopsy",
                 "run.list",
             ],
             with_output_schema,
@@ -102,7 +103,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_term",
-            "Manage persistent bash/tmux terminals: create, list, exec, send, read (raw bytes or screen), recover, close. Read resumes from next byte; PTY stdout and stderr are merged.",
+            "Manage persistent bash/tmux terminals: create, list, exec, send, read (raw bytes or screen), recover, close. Read waits with contains and returns cursor for guarded send with if_cursor, if_tail_contains or if_screen. Read resumes from next byte; PTY stdout and stderr are merged.",
             term(),
             annotations(false, true, false, true),
             &[
@@ -118,10 +119,10 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_brief",
-            "Read a host card or local diagnostics. action brief (default) summarizes the remote host; hosts reads local OpenSSH aliases; doctor probes SSH, shell and state writability; connection_status inspects the shared control master.",
+            "Read a host card or local diagnostics. action brief (default) summarizes the remote host; hosts reads local OpenSSH aliases; doctor probes SSH, shell and state writability; connection_status inspects the shared control master. observe returns boot identity and wait requires a changed boot.",
             brief(),
             annotations(true, false, true, true),
-            &["host.brief", "hosts", "doctor", "connection.status"],
+            &["host.brief", "hosts", "doctor", "connection.status","connection.observe","connection.wait"],
             with_output_schema,
         )?);
         tools.push(tool(

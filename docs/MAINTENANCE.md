@@ -1,6 +1,6 @@
 # Maintenance policy
 
-v7.1 uses one schema-v8 envelope for all public JSON operations. Changes are conservative by default:
+The development tree uses one schema-v9 envelope for all public JSON operations. Changes are conservative by default:
 the contract and existing gates define the product, and implementation work does
 not grant permission to reinterpret them.
 
@@ -13,14 +13,14 @@ A producer may keep its current schema version only when every DTO shape it can
 emit is accepted by the published compatibility validator for that generation.
 
 Keep only the latest active generation in the repository. Today that means
-[request v8](../schemas/request-v8.schema.json) and
-[result v8](../schemas/result-v8.schema.json). On a generation bump, replace
+[request v9](../schemas/request-v9.schema.json) and
+[result v9](../schemas/result-v9.schema.json). On a generation bump, replace
 both files and migrate the fixtures and contract tests together. Retrieve older
 validators and fixtures from Git history or release tags. When reviewing a
 same-generation change, use the published tag for the compatibility comparison.
 All DTO cases and result fixtures must pass the active validator. Every request
 operation must have a corresponding result operation, and every result operation
-must have a DTO case or fixture. Schema 8 adds Device Mode and two tree refusals.
+must have a DTO case or fixture. Schema 9 adds cross-boot observation and waiting, guarded terminal interaction, Run autopsy and terminal resource evidence.
 Wire schema retention does not change durable Run or changeset compatibility.
 
 The active schema may still be clarified or widened when that condition holds;

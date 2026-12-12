@@ -32,7 +32,9 @@ pub use create::create;
 #[cfg(test)]
 pub use exec::exec;
 pub use exec::exec_bounded;
-pub use io::{ReadOffset, SendKind, read, read_screen, resolve, send};
+#[cfg(test)]
+use io::send;
+pub use io::{ReadOffset, SendKind, guarded_send, read, read_condition, read_screen, resolve};
 pub use lifecycle::{close, list, recover};
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! The schema-v8 wire envelope and the delivery it is written through.
+//! The schema-v9 wire envelope and the delivery it is written through.
 //!
 //! This is the shared half of the wire format: the envelope every operation
 //! returns, the error payload every failure carries, the single-write delivery
@@ -117,7 +117,7 @@ pub fn failure_with_mutation(
         .map(crate::domain::MutationEvidence::as_str)
         .or_else(|| matches!(operation, "fs.write" | "fs.patch").then_some("not_applied"));
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation,
         ok: false,
         host: (!host.is_empty()).then(|| host.to_string()),
@@ -136,7 +136,7 @@ pub struct VersionDto {
 
 pub fn version() -> Envelope<VersionDto> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "version",
         ok: true,
         host: None,
@@ -145,14 +145,14 @@ pub fn version() -> Envelope<VersionDto> {
             version: env!("CARGO_PKG_VERSION"),
             commit: option_env!("RHOST_BUILD_COMMIT").unwrap_or("none"),
             build_date: option_env!("RHOST_BUILD_DATE").unwrap_or("unknown"),
-            schema_version: 8,
+            schema_version: 9,
         },
     }
 }
 
 pub fn usage(message: &str) -> Envelope<Option<()>> {
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "usage",
         ok: false,
         host: None,
@@ -172,7 +172,7 @@ pub fn group_usage(group: &str, message: &str) -> Envelope<Option<()>> {
         message.to_string()
     };
     Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: match group {
             "session" => "session.usage",
             "connection" => "connection.usage",
@@ -189,19 +189,19 @@ pub fn group_usage(group: &str, message: &str) -> Envelope<Option<()>> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn active_result_fixtures_and_version_match_schema_eight()
+    fn active_result_fixtures_and_version_match_schema_nine()
     -> Result<(), Box<dyn std::error::Error>> {
         use serde_json::Value;
         let schema: Value =
-            serde_json::from_str(include_str!("../../schemas/result-v8.schema.json"))?;
+            serde_json::from_str(include_str!("../../schemas/result-v9.schema.json"))?;
         let validator = jsonschema::validator_for(&schema)?;
         let fixtures: Vec<Value> =
-            serde_json::from_str(include_str!("../../tests/fixtures/result-v8-valid.json"))?;
+            serde_json::from_str(include_str!("../../tests/fixtures/result-v9-valid.json"))?;
         for fixture in fixtures {
             let result = &fixture["result"];
             assert!(validator.is_valid(result), "{result}");
             let mut old = result.clone();
-            old["schema_version"] = 7.into();
+            old["schema_version"] = 8.into();
             assert!(!validator.is_valid(&old), "{old}");
         }
         let version = serde_json::to_value(super::version())?;

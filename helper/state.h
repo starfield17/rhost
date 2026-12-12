@@ -4,11 +4,18 @@
 #include "cgroup.h"
 #include <sys/types.h>
 typedef struct { int root, runs, registry; char generation[33]; } rh_state;
+enum { RH_USER, RH_SYSTEM, RH_RSS, RH_PEAK, RH_OOM, RH_HIGH, RH_CPU, RH_CPU_USER, RH_CPU_SYSTEM, RH_METRICS };
 typedef struct {
+    /* Microseconds, KiB (RSS), bytes (peak), and event counts. */
+    uint64_t metrics[RH_METRICS];
+    unsigned measured;
     unsigned state, completion, value, out_open, err_open, incomplete;
     uint64_t out_bytes, err_bytes, out_kept, err_kept;
     unsigned cgroup, population, containment_refused;
 } rh_status;
+void rh_cgroup_metrics(const rh_cgroup *group,rh_status *status);
+void rh_members(int fd,pid_t child,const rh_cgroup *group);
+int rh_autopsy(uint32_t kind,rh_state *state,const char *key,int directory);
 int rh_random(char *out,size_t bytes);
 int rh_directory(const char *path,int create);
 int rh_atomic(int directory,const char *name,const void *data,size_t size);

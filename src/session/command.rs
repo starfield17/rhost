@@ -34,9 +34,11 @@ pub enum Session {
         data: Option<String>,
         key: Option<String>,
         enter: bool,
+        guard: session::Guard,
     },
     Read {
         until: Option<u64>,
+        contains: Option<String>,
         host: String,
         session: String,
         mode: session::ReadMode,
@@ -98,8 +100,24 @@ static SEND_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("data", false, "text to paste into the session"),
     FlagSpec::value("key", false, "control key to send, e.g. C-c"),
     FlagSpec::long("enter", "press Enter after the data"),
+    FlagSpec::value(
+        "if-cursor",
+        true,
+        "require the returned pane_id:next cursor",
+    ),
+    FlagSpec::value("if-screen", true, "require the returned screen digest"),
+    FlagSpec::value(
+        "if-tail-contains",
+        true,
+        "require literal text in the last 4096 bytes",
+    ),
 ];
 static READ_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value(
+        "contains",
+        true,
+        "wait for literal text in the bounded raw tail",
+    ),
     FlagSpec::value("until", false, "exclusive source-byte end"),
     JSON,
     FlagSpec::value(
@@ -155,6 +173,11 @@ static ANY_FLAGS: &[FlagSpec] = &[
     FlagSpec::value("max-bytes", false, ""),
     FlagSpec::value("timeout", false, ""),
     FlagSpec::long("enter", ""),
+    FlagSpec::value("if-cursor", true, ""),
+    FlagSpec::value("if-screen", true, ""),
+    FlagSpec::value("if-tail-contains", true, ""),
+    FlagSpec::value("contains", true, ""),
+    FlagSpec::value("until", true, ""),
 ];
 
 /// Each operation's own budget. A create waits for a shell to come up, while a
@@ -294,6 +317,11 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
                 data: value("data"),
                 key: value("key"),
                 enter: parsed.bool_flag("enter"),
+                guard: session::Guard {
+                    cursor: value("if-cursor"),
+                    screen: value("if-screen"),
+                    tail: value("if-tail-contains"),
+                },
             })
         }
         "read" => {
@@ -366,6 +394,7 @@ pub fn command(argv: &[String], json: bool) -> ParsedCommand<Session> {
                 Err(_) => return ParsedCommand::usage(Scope::Session, "invalid output end"),
             };
             ParsedCommand::Run(Session::Read {
+                contains: value("contains"),
                 until,
                 host: operands[0].clone(),
                 session: operands[1].clone(),

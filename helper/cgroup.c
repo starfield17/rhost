@@ -78,3 +78,36 @@ int rh_cgroup_population(const rh_cgroup *group) {
 int rh_cgroup_kill(const rh_cgroup *group) {
     return group->kill>=0 && write_once(group->kill,"1",1);
 }
+
+/* Missing controllers and kernels without peak accounting leave fields absent. */
+static void metric_file(const rh_cgroup *group,rh_status *s,const char *name) {
+    int fd=openat(group->leaf,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return;
+    FILE *file=fdopen(fd,"r");
+    if(!file){close(fd);return;}
+    char line[256],key[64];
+    unsigned long long value;
+    while(fgets(line,sizeof line,file)) {
+        unsigned index;
+        if(!strcmp(name,"memory.peak")) {
+            if(sscanf(line,"%llu",&value)!=1)continue;
+            index=RH_PEAK;
+        }else {
+            if(sscanf(line,"%63s %llu",key,&value)!=2)continue;
+            if(!strcmp(key,"oom_kill"))index=RH_OOM;
+            else if(!strcmp(key,"high"))index=RH_HIGH;
+            else if(!strcmp(key,"usage_usec"))index=RH_CPU;
+            else if(!strcmp(key,"user_usec"))index=RH_CPU_USER;
+            else if(!strcmp(key,"system_usec"))index=RH_CPU_SYSTEM;
+            else continue;
+        }
+        s->measured|=1u<<index;
+        s->metrics[index]=value;
+    }
+    fclose(file);
+}
+void rh_cgroup_metrics(const rh_cgroup *group,rh_status *s) {
+    metric_file(group,s,"memory.peak");
+    metric_file(group,s,"memory.events");
+    metric_file(group,s,"cpu.stat");
+}

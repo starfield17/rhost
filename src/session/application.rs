@@ -34,9 +34,11 @@ pub(crate) enum Request {
         data: Option<String>,
         key: Option<String>,
         enter: bool,
+        guard: super::Guard,
     },
     Read {
         until: Option<u64>,
+        contains: Option<String>,
         session: String,
         mode: ops::ReadMode,
         offset: Option<ops::ReadOffset>,
@@ -56,6 +58,7 @@ pub(crate) enum Outcome {
     Listed(Vec<ops::Info>),
     Executed(ops::ExecObservation),
     Sent,
+    Conflict(Value),
     Read(ops::Read),
     Recovered(ops::Recover),
     Closed,
@@ -92,12 +95,21 @@ impl Request {
                 }
             }
             Self::Read {
+                contains,
                 mode,
                 offset,
                 until,
                 max_bytes,
                 ..
             } => {
+                if let Some(pattern) = contains {
+                    super::condition::literal(pattern, (*max_bytes).min(4096))?;
+                    if *mode != ops::ReadMode::Raw || until.is_some() || offset.is_some() {
+                        return Err(invalid(
+                            "contains requires raw mode without range flags".into(),
+                        ));
+                    }
+                }
                 let limit = match mode {
                     ops::ReadMode::Raw => super::MAX_READ_BYTES,
                     ops::ReadMode::Screen => super::MAX_SCREEN_READ_BYTES,
@@ -110,8 +122,13 @@ impl Request {
                 }
             }
             Self::Send {
-                data, key, enter, ..
+                data,
+                key,
+                enter,
+                guard,
+                ..
             } => {
+                guard.validate()?;
                 let data = data.as_deref().filter(|s| !s.is_empty());
                 let key = key.as_deref().filter(|s| !s.is_empty());
                 match (data, key) {
@@ -157,6 +174,23 @@ impl Outcome {
                 Ok(result)
             }
             Self::Sent => serde_json::to_value(dto::session_sent(host)),
+            Self::Conflict(snapshot) => {
+                let mut envelope = serde_json::to_value(
+                    crate::wire::failure(
+                        "session.send",
+                        host,
+                        "SESSION_CONFLICT",
+                        "pane guard changed, inspect fresh state before sending",
+                        false,
+                    )
+                    .with_recovery(crate::domain::Recovery::inspect(
+                        crate::domain::Phase::Operation,
+                        crate::domain::Submission::NotSubmitted,
+                    )),
+                )?;
+                envelope["data"] = snapshot.clone();
+                Ok(envelope)
+            }
             Self::Read(value) => serde_json::to_value(dto::session_read(host, value)),
             Self::Recovered(value) => serde_json::to_value(dto::session_recover(host, value)),
             Self::Closed => serde_json::to_value(dto::session_closed(host)),
@@ -226,6 +260,7 @@ pub(crate) fn execute(
             data,
             key,
             enter,
+            guard,
         } => ops::send_observed(
             &observation,
             &ops::SendOptions {
@@ -236,9 +271,19 @@ pub(crate) fn execute(
                 enter: *enter,
             },
             SEND_TIMEOUT,
+            guard,
         )
-        .map(|()| Outcome::Sent),
+        .map(|conflict| conflict.map_or(Outcome::Sent, Outcome::Conflict)),
         Request::Read {
+            contains: Some(pattern),
+            session,
+            max_bytes,
+            timeout,
+            ..
+        } => ops::wait_contains(&observation, host, session, pattern, *max_bytes, *timeout)
+            .map(Outcome::Read),
+        Request::Read {
+            contains: None,
             until,
             session,
             mode,
@@ -294,6 +339,7 @@ fn record(timer: &Timer, request: &Request, result: &Result<Outcome, Error>) {
             Some(error) => timer.failed(error.code),
             None => timer.succeeded("", "key C-c and responsiveness probe", None),
         },
+        Ok(Outcome::Conflict(_)) => timer.failed("SESSION_CONFLICT"),
         Ok(Outcome::Sent) => {
             let summary = match request {
                 Request::Send { key: Some(key), .. } => format!("key {key}"),

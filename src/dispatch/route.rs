@@ -71,6 +71,16 @@ pub fn parse_invocation(argv: &[String]) -> super::Invocation {
                 "rhost mcp accepts --help, --profile and --with-output-schema; MCP messages use stdin/stdout",
             )),
         },
+        "observe" | "wait" => {
+            let (input, help, help_text) = crate::connection::boot_document(&group, &rest);
+            Command::Request(crate::runs::Invocation {
+                input: input.map(crate::runs::command::Input::Document),
+                json,
+                help,
+                help_text,
+                stream: false,
+            })
+        }
         "request" | "run" | "helper" => Command::Request(crate::runs::parse(&group, &rest, json)),
         "push" | "pull" => Command::Request(crate::device::command::parse(&group, &rest, json)),
         "exec" => wrap(crate::exec::command(&rest, json)),

@@ -238,6 +238,7 @@ fn follow_emits_leader_completion_and_resumes_at_each_raw_offset()
                 assert_eq!(r.text(), g);
                 assert_eq!(r.text(), k);
                 assert_eq!((r.byte(), r.byte(), r.int()), (4, 1, 17));
+                r.resources();
                 assert_eq!((r.byte(), r.byte()), (0, 0));
                 let _observed = r.long();
                 let _retained = r.long();

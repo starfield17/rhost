@@ -79,14 +79,14 @@ check them, or `./scripts/check-structure.sh -v` to inspect policy and actual ed
 
 For getting started, use the [README](../README.md). The
 [contract ledger](CONTRACT.md) owns required behavior and executable evidence;
-the [schema](../schemas/result-v8.schema.json) owns JSON shape; and
+the [schema](../schemas/result-v9.schema.json) owns JSON shape; and
 [Maintenance policy](MAINTENANCE.md) owns compatibility, change risk and release
 requirements.
 
 ## Observable acceptance
 
 - Foreground execution reports a known remote exit status and separate bounded
-  stdout/stderr in one schema-v8 envelope. Missing completion remains unknown. Local
+  stdout/stderr in one schema-v9 envelope. Missing completion remains unknown. Local
   acceptance covers classification; the native exec/transport suites exercise SSH.
 - A tmux session remains discoverable by a later CLI invocation. The native
   session suite exercises this persistence; no local session map is authoritative.

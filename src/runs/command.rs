@@ -160,6 +160,7 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "context-lines",
             "max-matches",
         ],
+        ("run", Some("autopsy")) => &["json", "generation", "if-boot-id"],
         ("run", Some("signal")) => &["json", "generation", "sig", "if-boot-id"],
         ("run", Some("list")) => &["json", "generation", "if-boot-id", "limit", "cursor"],
         ("run", Some("prune")) => &["json", "generation", "if-boot-id"],
@@ -171,7 +172,7 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
         "request" => "rhost request --from <file|->\n".to_owned(),
         "helper" => "rhost helper <prepare|status> <host>\n".to_owned(),
         _ if leaf == Some("matrix") => "rhost run [matrix] --at <tree> --hosts <host,...> (--command <script> | --argv-json <argv>) [flags]\n".to_owned(),
-        _ => "rhost run <start|matrix|poll|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
+        _ => "rhost run <start|matrix|poll|autopsy|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
             .to_owned(),
     };
     let allowed = allowed(group, leaf);
@@ -341,14 +342,14 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                         }
                     }
                 }
-                "poll" | "signal" => {
+                "poll" | "signal" | "autopsy" => {
                     if p.operands.len() != 3 {
-                        return Err("run poll/signal requires host and run_id".into());
+                        return Err("run poll/signal/autopsy requires host and run_id".into());
                     }
                     params["run_id"] = json!(p.operand(2));
                     if leaf == "signal" {
                         params["signal"] = json!(p.value("sig").ok_or("--sig is required")?);
-                    } else {
+                    } else if leaf == "poll" {
                         params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
                         for (flag, key, default) in [
                             ("stdout-since", "stdout_since", 0),
@@ -384,7 +385,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
             format!("run.{leaf}")
         };
         let mut document =
-            json!({"schema_version":8,"operation":operation,"host":host,"params":params});
+            json!({"schema_version":9,"operation":operation,"host":host,"params":params});
         if let Some(guard) = p.value("if-boot-id") {
             crate::domain::BootId::new(guard.to_string()).map_err(|e| e.to_string())?;
             document["if_boot_id"] = guard.into();
@@ -462,6 +463,6 @@ fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
             .into();
     }
     Ok(Input::Document(
-        json!({"schema_version":8,"operation":"run.matrix","params":params}).to_string(),
+        json!({"schema_version":9,"operation":"run.matrix","params":params}).to_string(),
     ))
 }

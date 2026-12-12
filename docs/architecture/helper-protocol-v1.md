@@ -1,7 +1,7 @@
 # Private helper protocol v1
 
 Status: implemented and exercised by native protocol/Run acceptance. Public
-requests use schema v8; these frames are a private Rust/C interface, not an
+requests use schema v9; these frames are a private Rust/C interface, not an
 alternate public API.
 
 ## Encoding
@@ -141,3 +141,28 @@ requested effects; mismatch/unavailability have distinct refusals. It is not par
 of an immutable Run/changeset fingerprint and cannot authorize changed payloads.
 Cache preparation remains an isolated preparation effect. Probe capability bits
 1/2/4 represent Run, owner-bound control and native files respectively.
+
+## Terminal measurements and live autopsy
+
+For source-matched helpers an exited Run record appends a u32 presence mask
+after the completion value, before any containment fields. Each set bit adds
+one u64, in order from bit zero through eight. Fields are wait4 user and system
+microseconds, maximum RSS in KiB, memory.peak bytes, memory.events oom_kill
+and high, then cpu.stat usage, user and system microseconds. A zero mask
+denotes a historical record. RHST0001 and RHST0002 remain readable. RHST0002
+adds population and refusal bytes to the base status. RHST0003 appends the
+mask and measurements to the base fields, then a cgroup boolean and, when
+true, the two containment bytes. The monitor publishes these atomically.
+
+RH01 kind 20 accepts generation and Run ID as text. The response carries a
+Run record, containment and population bytes, and a live boolean. For a live
+leader the observer obtains membership twice via monitor control tag 5.
+The monitor reports its current child and up to 128 cgroup.procs entries.
+Otherwise the observer filters by the live child's PGID. No PID is persisted.
+
+Live fields are leader PID, partial boolean, counted processes and counted
+descriptors. Counts and identifiers are u32. Each process carries PID, PPID,
+PGID, command name, state byte, wait channel and RSS (u64 KiB, all bits set
+if missing). Each descriptor carries PID, FD, socket boolean, access mode byte,
+inode u64, TCP local, remote and state text, and counted peer indices. Matching
+is confined to complementary pipe ends and reversed TCP tuples within the Run.

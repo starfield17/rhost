@@ -20,6 +20,7 @@ pub struct Helper<'a> {
     client: &'a Client,
     host: &'a str,
     cache: String,
+    fingerprint: Option<&'a str>,
     target: std::sync::OnceLock<target::Target>,
     selected_cache: std::cell::RefCell<Option<String>>,
     preparation: std::cell::RefCell<Option<target::Preparation>>,
@@ -32,6 +33,7 @@ impl<'a> Helper<'a> {
         Self {
             client,
             host,
+            fingerprint: None,
             cache: format!("~/.cache/rhost/helper/p1/{}/", source_digest()),
             target: std::sync::OnceLock::new(),
             selected_cache: std::cell::RefCell::new(None),
@@ -40,6 +42,10 @@ impl<'a> Helper<'a> {
             boot_guard: None,
             pool: None,
         }
+    }
+    pub(crate) fn with_fingerprint(mut self, fp: &'a str) -> Self {
+        self.fingerprint = Some(fp);
+        self
     }
     pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
         self.cancelled = cancelled;
@@ -67,7 +73,14 @@ impl<'a> Helper<'a> {
             );
         }
         let mut stdout = Recorder::new(cap);
-        let mut stderr = Recorder::new(cap);
+        let mut stderr = crate::transport::boot::Handshake {
+            stderr: Recorder::new(if self.fingerprint.is_some() {
+                65536
+            } else {
+                cap
+            }),
+            expected: self.fingerprint,
+        };
         let run = self
             .client
             .run_streams(
@@ -76,14 +89,30 @@ impl<'a> Helper<'a> {
                     remote_command: command,
                     timeout: Some(budget),
                     stdin: StdinSource::Payload(input),
-                    fresh: false,
+                    fresh: self.fingerprint.is_some(),
                     cancelled: self.cancelled,
                 },
                 &mut stdout,
                 &mut stderr,
             )
             .map_err(|e| Error::new("CONFIG_INVALID", e.to_string()))?;
-        Ok((run, stdout.body(), stderr.body()))
+        let diagnostic = stderr.stderr.body();
+        if let Some(expected) = self.fingerprint {
+            match crate::transport::boot::fingerprint(&diagnostic) {
+                Ok(Some(actual)) if actual == expected => {}
+                Ok(None) if run.exit != Some(0) => {
+                    return Err(Error::new("SSH_UNREACHABLE", "helper probe interrupted"));
+                }
+                _ => {
+                    return Err(Error::new(
+                        "HOST_KEY_FAILED",
+                        "helper probe host key changed",
+                    ));
+                }
+            }
+            return Ok((run, stdout.body(), Vec::new()));
+        }
+        Ok((run, stdout.body(), diagnostic))
     }
     fn command(&self, marker: &str) -> String {
         self.command_mode(marker, "")

@@ -90,7 +90,7 @@ single-transfer success and must not be silently normalized.
 Every `--json` command emits one line:
 
 ```json
-{"schema_version":8,"operation":"exec","ok":true,"host":"gpu","data":{"execution":{"status":"completed","exit_code":0},"cleanup":{"status":"not_attempted"},"output":{"kind":"streams","stdout":{"content":"","bytes":0,"truncated":false},"stderr":{"content":"","bytes":0,"truncated":false}},"duration_ms":1},"error":null}
+{"schema_version":9,"operation":"exec","ok":true,"host":"gpu","data":{"execution":{"status":"completed","exit_code":0},"cleanup":{"status":"not_attempted"},"output":{"kind":"streams","stdout":{"content":"","bytes":0,"truncated":false},"stderr":{"content":"","bytes":0,"truncated":false}},"duration_ms":1},"error":null}
 ```
 
 The top-level envelope is fixed. Operation data uses these canonical paths:
@@ -120,7 +120,7 @@ Use explicit REPL input to exit it; recover never types an exit command.
 
 Incremental reads also carry `from`, `next` and `more`. Agents branch on
 `error.code`, never on `error.message`. The repository keeps only the active
-[request](../../schemas/request-v8.schema.json) and
-[result](../../schemas/result-v8.schema.json) schemas. Earlier generations
+[request](../../schemas/request-v9.schema.json) and
+[result](../../schemas/result-v9.schema.json) schemas. Earlier generations
 remain available in Git history and release tags. Use `rhost --help` for
 current command availability. `session attach` always returns `USAGE_ERROR`.

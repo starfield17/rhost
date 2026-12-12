@@ -122,6 +122,7 @@ pub(crate) fn result(body: &[u8]) -> Result<Vec<u8>, Error> {
                 "NAMESPACE_MISMATCH" => "NAMESPACE_MISMATCH",
                 "REQUEST_EXPIRED" => "REQUEST_EXPIRED",
                 "IDEMPOTENCY_CONFLICT" => "IDEMPOTENCY_CONFLICT",
+                "UNSUPPORTED_REMOTE_OS" => "UNSUPPORTED_REMOTE_OS",
                 "RUN_NOT_FOUND" => "RUN_NOT_FOUND",
                 "CONTAINMENT_UNAVAILABLE" => "CONTAINMENT_UNAVAILABLE",
                 "RUN_CONTROL_UNAVAILABLE" => "RUN_CONTROL_UNAVAILABLE",

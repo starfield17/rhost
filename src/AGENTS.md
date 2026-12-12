@@ -27,14 +27,14 @@ it names.
 | `device/` | deterministic tree snapshots, remote publication, anchored transfers and matrix coordination |
 | `transport/` | the OpenSSH child, the wrapper protocol, the process loop |
 | `remote/` | the one submit-a-program path and the `Error` taxonomy |
-| `wire/` | the schema-v8 envelope, delivery, and the shared execution DTO |
+| `wire/` | the schema-v9 envelope, delivery, and the shared execution DTO |
 | `cli/` | flag tables, the argv scanner, `Sink`/`Failure` — capability-agnostic |
 | `dispatch/` | the whole-argv grammar, the subcommand inventory, help prose, routing |
 | `audit/` | the local JSON Lines trail, its command, and the shared `Timer` |
 | `exec/` | `rhost exec`: grammar, run, human status |
 | `doctor/` | the capability probe and its envelope |
 | `hosts/` | local OpenSSH client-config discovery and its envelope |
-| `connection/` | control-master status/reset; the shared `ConnectionDto` |
+| `connection/` | boot observation and wait, control-master status/reset; the shared `ConnectionDto` |
 | `files/` | `fs`: grammar, use-cases, tool/helper backend, envelope |
 | `session/` | remote tmux sessions: grammar, use-cases, helper protocol/scripts, envelope |
 | `tunnel/` | one forward per dedicated OpenSSH master: records, requests, the master |

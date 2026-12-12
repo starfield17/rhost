@@ -11,6 +11,8 @@ pub(super) fn recognizes(operation: &str) -> bool {
             | "doctor"
             | "host.brief"
             | "connection.status"
+            | "connection.observe"
+            | "connection.wait"
             | "session.create"
             | "session.list"
             | "session.exec"
@@ -50,6 +52,44 @@ pub(super) fn execute(
                     ))
                 }
             }
+        }
+        "connection.observe" | "connection.wait" => {
+            let data = crate::connection::boot::execute(
+                client,
+                host,
+                operation,
+                params,
+                cancelled,
+                |fresh, boot, fp, stop| {
+                    let helper = crate::helper::Helper::new(fresh, host)
+                        .with_cancellation(stop)
+                        .with_fingerprint(fp);
+                    let id = helper.probe()?;
+                    if id["boot_id"] != boot {
+                        return Err(Error::new(
+                            "CONTEXT_CHANGED",
+                            "helper boot identity differs",
+                        ));
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(|mut e| {
+                use crate::domain::{Phase, Recovery, Submission};
+                if e.recovery.stage() == "unknown" {
+                    e.recovery = match e.code {
+                        "CONFIG_INVALID" => Recovery::invalid(),
+                        "HOST_KEY_FAILED" | "SSH_AUTH_FAILED" => {
+                            Recovery::inspect(Phase::Preparation, Submission::NotSubmitted)
+                        }
+                        _ => Recovery::observe(Phase::Observation, Submission::NotSubmitted),
+                    };
+                }
+                e
+            })?;
+            Ok(
+                serde_json::json!({"operation":operation,"schema_version":9,"ok":true,"host":host,"data":data,"error":null}),
+            )
         }
         "host.brief" => {
             let data = crate::brief::execute(client, host, params, cancelled)?;

@@ -28,6 +28,7 @@ fn watch_reports_counters_without_transferring_log_bodies() {
         assert_eq!(r.byte(), 4);
         assert_eq!(r.byte(), 1);
         assert_eq!(r.int(), 7);
+        r.resources();
         let mut closed = true;
         for _ in 0..2 {
             r.long();
@@ -54,6 +55,7 @@ fn watch_reports_counters_without_transferring_log_bodies() {
     assert_eq!(r.byte(), 4);
     assert_eq!(r.byte(), 1);
     assert_eq!(r.int(), 7);
+    r.resources();
     for expected in [20, 6] {
         assert_eq!(r.long(), expected);
         assert_eq!(r.long(), expected);

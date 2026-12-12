@@ -22,7 +22,7 @@ pub(crate) fn dispatch(
             with_output_schema,
         } => {
             if help {
-                sink.line("Usage: rhost mcp [--profile core|admin|full] [--with-output-schema]\nServe schema-v8 operations over MCP stdio. --help shows this page; --profile selects available tools (default core). Configure the MCP client with command rhost and args [\"mcp\"]. OpenSSH retains authentication and host-key ownership.");
+                sink.line("Usage: rhost mcp [--profile core|admin|full] [--with-output-schema]\nServe schema-v9 operations over MCP stdio. --help shows this page; --profile selects available tools (default core). Configure the MCP client with command rhost and args [\"mcp\"]. OpenSSH retains authentication and host-key ownership.");
                 0
             } else {
                 crate::mcp::run(client, interrupt, profile, with_output_schema)

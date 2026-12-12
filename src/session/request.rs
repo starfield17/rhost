@@ -67,6 +67,12 @@ struct Exec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Send {
+    #[serde(default, deserialize_with = "text")]
+    if_cursor: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    if_screen: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    if_tail_contains: Option<String>,
     session: String,
     #[serde(default, deserialize_with = "text")]
     data: Option<String>,
@@ -96,6 +102,8 @@ enum Last {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
+    #[serde(default, deserialize_with = "text")]
+    contains: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     until: Option<u64>,
     session: String,
@@ -171,6 +179,11 @@ pub(crate) fn prepare(operation: &str, raw: &str) -> Result<Request, Error> {
                 data: p.data,
                 key: p.key,
                 enter: p.enter.unwrap_or(false),
+                guard: super::Guard {
+                    cursor: p.if_cursor,
+                    screen: p.if_screen,
+                    tail: p.if_tail_contains,
+                },
             }
         }
         "session.read" => {
@@ -195,6 +208,7 @@ pub(crate) fn prepare(operation: &str, raw: &str) -> Result<Request, Error> {
             let max_bytes = p.max_bytes.unwrap_or_else(|| page(p.mode));
             Request::Read {
                 until: p.until,
+                contains: p.contains,
                 session: p.session,
                 mode,
                 offset,

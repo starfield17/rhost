@@ -22,6 +22,8 @@
 //! error.
 
 mod application;
+mod condition;
+pub use condition::Guard;
 mod request;
 pub(crate) use application::execute;
 pub(crate) use ops::list_bounded;
@@ -49,9 +51,9 @@ pub use remote::protocol::{
 pub use run::run;
 
 pub(crate) use remote::scripts::{
-    SendKind, close as close_script, create as create_script, list as list_script,
-    read as read_script, read_screen as read_screen_script, recover as recover_script,
-    resolve as resolve_script, send as send_script,
+    SendKind, close as close_script, create as create_script, guarded_send as send_script,
+    list as list_script, read as read_script, read_screen as read_screen_script,
+    recover as recover_script, resolve as resolve_script,
 };
 
 use serde::{Deserialize, Serialize};

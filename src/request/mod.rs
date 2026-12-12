@@ -66,10 +66,10 @@ fn execute_call(
             pool.is_some(),
         ) {
             Ok(data) if q.host.is_none() => {
-                json!({"schema_version":8,"operation":q.operation,"ok":true,"data":data,"error":null})
+                json!({"schema_version":9,"operation":q.operation,"ok":true,"data":data,"error":null})
             }
             Ok(data) => {
-                json!({"schema_version":8,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
+                json!({"schema_version":9,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
             }
             Err(error) => failure(&q.operation, q.host.as_deref(), error),
         };
@@ -137,6 +137,7 @@ fn execute_call(
             | "helper.prepare"
             | "run.start"
             | "run.poll"
+            | "run.autopsy"
             | "run.watch"
             | "run.read"
             | "run.search"
@@ -165,7 +166,7 @@ fn execute_call(
     };
     match result {
         Ok(data) => {
-            json!({"schema_version":8,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
+            json!({"schema_version":9,"operation":q.operation,"ok":true,"host":host,"data":data,"error":null})
         }
         Err(e) => {
             let mut envelope = failure(&q.operation, Some(host), e);
@@ -183,7 +184,7 @@ pub fn failure(operation: &str, host: Option<&str>, error: Error) -> Value {
     } else if matches!(operation, "fs.write" | "fs.patch") {
         detail["mutation"] = "not_applied".into();
     }
-    let mut envelope = json!({"schema_version":8,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
+    let mut envelope = json!({"schema_version":9,"operation":operation,"ok":false,"host":host,"data":null,"error":detail});
     if host.is_none()
         && (core::recognizes(operation) || operation == "run.matrix")
         && let Some(object) = envelope.as_object_mut()

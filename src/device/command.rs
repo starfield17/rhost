@@ -69,7 +69,7 @@ pub(crate) fn parse(operation: &str, argv: &[String], json: bool) -> Invocation 
             }
             &p.operands[0]
         };
-        Ok(Input::Document(json!({"schema_version":8,"operation":format!("device.{operation}"),"host":host,"params":params}).to_string()))
+        Ok(Input::Document(json!({"schema_version":9,"operation":format!("device.{operation}"),"host":host,"params":params}).to_string()))
     })();
     Invocation {
         input,

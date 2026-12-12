@@ -9,7 +9,7 @@ fn only_active_schemas_are_present() -> std::io::Result<()> {
         .map(|entry| entry.map(|file| file.file_name()))
         .collect::<Result<Vec<_>, _>>()?;
     names.sort();
-    assert_eq!(names, ["request-v8.schema.json", "result-v8.schema.json"]);
+    assert_eq!(names, ["request-v9.schema.json", "result-v9.schema.json"]);
     Ok(())
 }
 
@@ -17,12 +17,12 @@ fn only_active_schemas_are_present() -> std::io::Result<()> {
 fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Error>> {
     let cases = contract_cases::cases()?;
     assert_eq!(cases.len(), 38);
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
     for mut case in cases {
         assert!(validator.is_valid(&case), "active schema rejected {case}");
-        assert_eq!(case["schema_version"], 8);
-        case["schema_version"] = 7.into();
+        assert_eq!(case["schema_version"], 9);
+        case["schema_version"] = 8.into();
         assert!(!validator.is_valid(&case));
         case.as_object_mut()
             .ok_or("not an object")?
@@ -34,7 +34,7 @@ fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 fn active_validator_detects_closed_object_growth() -> Result<(), Box<dyn std::error::Error>> {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
     let mut version = contract_cases::cases()?
         .into_iter()
@@ -47,7 +47,7 @@ fn active_validator_detects_closed_object_growth() -> Result<(), Box<dyn std::er
         .insert("future_required_field".to_string(), true.into());
     assert!(
         !validator.is_valid(&version),
-        "a v8 closed-object addition must bump the schema generation"
+        "a v9 closed-object addition must bump the schema generation"
     );
     Ok(())
 }
@@ -55,7 +55,7 @@ fn active_validator_detects_closed_object_growth() -> Result<(), Box<dyn std::er
 #[test]
 fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dyn std::error::Error>>
 {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v8.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
 
     let mut covered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -65,7 +65,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
         }
     }
 
-    let fixtures: Vec<Value> = serde_json::from_str(include_str!("fixtures/result-v8-valid.json"))?;
+    let fixtures: Vec<Value> = serde_json::from_str(include_str!("fixtures/result-v9-valid.json"))?;
     for fixture in &fixtures {
         let name = fixture["name"].as_str().unwrap_or("<unnamed>");
         let result = &fixture["result"];
@@ -81,11 +81,11 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     let operations = schema["properties"]["operation"]["enum"]
         .as_array()
         .ok_or("schema has no operation enum")?;
-    assert_eq!(operations.len(), 58);
-    let request: Value = serde_json::from_str(include_str!("../schemas/request-v8.schema.json"))?;
+    assert_eq!(operations.len(), 61);
+    let request: Value = serde_json::from_str(include_str!("../schemas/request-v9.schema.json"))?;
     for (document, filename) in [
-        (&request, "request-v8.schema.json"),
-        (&schema, "result-v8.schema.json"),
+        (&request, "request-v9.schema.json"),
+        (&schema, "result-v9.schema.json"),
     ] {
         assert_eq!(
             document["$id"],
@@ -95,7 +95,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     let requests = request["properties"]["operation"]["enum"]
         .as_array()
         .ok_or("missing request operations")?;
-    assert_eq!(requests.len(), 44);
+    assert_eq!(requests.len(), 47);
     for op in requests {
         assert!(operations.contains(op), "missing result operation for {op}");
     }

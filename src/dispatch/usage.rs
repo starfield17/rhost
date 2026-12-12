@@ -187,6 +187,7 @@ pub(super) fn routing_flags() -> Vec<FlagSpec> {
     registered.extend_from_slice(ROOT_FLAGS_ALL);
     registered.extend_from_slice(super::route::MCP_FLAGS);
     registered.extend_from_slice(crate::runs::FLAGS);
+    registered.extend_from_slice(crate::connection::BOOT_FLAGS);
     registered.extend_from_slice(crate::device::command::FLAGS);
     registered.extend_from_slice(exec_flags());
     registered.extend_from_slice(doctor_flags());
@@ -259,7 +260,7 @@ pub(crate) fn root() -> String {
         "\n",
         "Usage:\n",
         "  rhost request --from <file|->\n",
-        "  rhost run start|matrix|poll|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
+        "  rhost run start|matrix|poll|autopsy|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
         "  rhost push <local_dir> <host> [--name <tree>] [flags]\n",
         "  rhost pull <host> <remote_path> <local_dst> (--at <tree> | --run <run_id>)\n",
         "  rhost run --at <tree> --hosts <host,...> --command <script>\n",
@@ -268,6 +269,7 @@ pub(crate) fn root() -> String {
         "  rhost exec <host> (--command <shell-program> | --command-file <local-file>)\n",
         "  rhost doctor <host> [--timeout DURATION] [--fresh]\n",
         "  rhost brief <host>\n",
+        "  rhost observe <host>\n  rhost wait <host> --after-boot <id> [--until ssh|shell|helper]\n",
         "  rhost hosts\n",
         "  rhost connection status|reset <host>\n",
         "  rhost session create|list|exec|send|read|recover|close\n",

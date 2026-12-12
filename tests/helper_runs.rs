@@ -154,6 +154,10 @@ impl Reader<'_> {
     fn text(&mut self) -> String {
         String::from_utf8(self.blob()).unwrap_or_else(|e| panic!("UTF8: {e}"))
     }
+    fn resources(&mut self) {
+        assert_eq!(self.int(), 7, "PGID records carry wait4 evidence only");
+        let (_user, _system, _rss) = (self.long(), self.long(), self.long());
+    }
     fn stream(&mut self) -> (u64, Vec<u8>, bool) {
         let from = self.long();
         let next = self.long();
@@ -175,6 +179,7 @@ fn completed(reply: &[u8], g: &str, k: &str, code: u32) -> (Vec<u8>, Vec<u8>) {
     assert_eq!(r.byte(), 4);
     assert_eq!(r.byte(), 1);
     assert_eq!(r.int(), code);
+    r.resources();
     let (_, out, _) = r.stream();
     let (_, err, _) = r.stream();
     assert!(r.0.is_empty());
@@ -227,6 +232,7 @@ fn independent_calls_observe_a_detached_run() {
         if state == 4 {
             assert_eq!(r.byte(), 1);
             assert_eq!(r.int(), 0);
+            r.resources();
         }
         let (out_from, out_page, out_open) = r.stream();
         let (err_from, err_page, err_open) = r.stream();
@@ -331,6 +337,7 @@ fn signals_use_the_live_monitor_and_deadlines_are_remote() {
     assert_eq!(r.byte(), 4);
     assert_eq!(r.byte(), 2);
     assert_eq!(r.int(), 15);
+    r.resources();
 
     let s = Sandbox::new();
     let g = s.prepare();
@@ -343,6 +350,7 @@ fn signals_use_the_live_monitor_and_deadlines_are_remote() {
     assert_eq!(r.byte(), 4);
     assert_eq!(r.byte(), 2);
     assert_eq!(r.int(), 15);
+    r.resources();
 }
 
 #[test]
@@ -426,3 +434,34 @@ mod watch;
 
 #[path = "support/helper_v6.rs"]
 mod helper_v6;
+
+#[test]
+fn historical_exit_is_readable_without_fabricated_resources() {
+    let s = Sandbox::new();
+    let g = s.prepare();
+    let (k, expiry) = key();
+    let reply = s.call(2, &start(&g, &k, expiry, "exit 0", 3000, 0));
+    completed(&reply, &g, &k, 0);
+    let directory = s.0.join("runs").join(&k);
+    let until = Instant::now() + Duration::from_secs(3);
+    while directory.join("control.sock").exists() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let file = directory.join("status");
+    let mut record = std::fs::read(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(&record[..8], b"RHST0003");
+    record.truncate(49);
+    record[..8].copy_from_slice(b"RHST0001");
+    std::fs::write(file, record).unwrap_or_else(|e| panic!("{e}"));
+    let reply = s.call(3, &poll(&g, &k, 0, 0));
+    let mut r = Reader(&reply);
+    assert_eq!(r.byte(), 0);
+    assert_eq!(r.text(), g);
+    assert_eq!(r.text(), k);
+    assert_eq!((r.byte(), r.byte(), r.int()), (4, 1, 0));
+    assert_eq!(r.int(), 0, "no counter mask on historical exit");
+    assert!(!r.stream().2);
+    assert!(!r.stream().2);
+    assert!(r.0.is_empty());
+}

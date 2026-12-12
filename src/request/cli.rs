@@ -60,7 +60,12 @@ pub fn run(
         },
         Err(e) => failure("request", None, Error::new("USAGE_ERROR", e)),
     };
-    let status = if value["operation"] == "run.wait" {
+    let status = if value["operation"] == "run.wait"
+        || (matches!(
+            value["operation"].as_str(),
+            Some("connection.wait" | "connection.observe" | "session.read")
+        ) && value["ok"] == false)
+    {
         wait_status(&value, interrupt)
     } else if value["ok"] == true
         && (value["operation"] != "run.matrix" || value["data"]["failed"] == 0)

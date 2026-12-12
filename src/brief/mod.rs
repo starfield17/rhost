@@ -181,7 +181,7 @@ pub(crate) fn execute(
 
 pub(crate) fn envelope(host: &str, data: Value) -> crate::wire::Envelope<Value> {
     crate::wire::Envelope {
-        schema_version: 8,
+        schema_version: 9,
         operation: "host.brief",
         ok: true,
         host: Some(host.into()),
