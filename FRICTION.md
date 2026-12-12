@@ -79,10 +79,11 @@ No missing-candidate skip or Python production fallback is permitted.
 
 ### Uniform v3 acceptance
 
-The approved v5 compatibility decision moves every public envelope to v3.
-Existing v2 fixtures and the published v4.1.0 validator remain untouched. Active
-DTO and CLI tests now require v3; the preserved payload projection additionally
-checks the frozen v2 validator. File write/patch success reports applied mutation;
+The v5 compatibility decision moved every public envelope to v3. At that
+release, DTO and CLI tests required v3 and projected preserved payloads onto
+the v2 validator. Historical validators and fixtures now live in Git history
+and tags under the [wire policy](docs/MAINTENANCE.md#wire-compatibility).
+File write/patch success reports applied mutation and
 errors distinguish not_applied, applied, partial and unknown evidence.
 
 
@@ -179,7 +180,7 @@ correctly cannot bypass an active writer lock; cleanup must respect that owner.
 The schema-3 whole-collection revision contract required rereading prior file
 contents and invalidated pagination on unrelated content changes. The requested
 large-repository contract instead binds immutable discovered paths and observes
-content afresh per visited file. Schema 3 stays frozen; FS-010 and FS-012 define
+content afresh per visited file. Schema 3 was frozen; FS-010 and FS-012 define
 schema 4 with explicit expiry, corruption and incomplete-traversal evidence.
 Acceptance changed separately before implementation.
 
@@ -192,7 +193,7 @@ Acceptance changed separately before implementation.
 - Resolution: schema 5 separates pending-file and path progress, hash-pins the
   pending file and retains fresh observations of later files (FS-012).
 - Evidence: acceptance changes must land separately under GateChange before
-  implementation; frozen schema-4 evidence remains unchanged.
+  implementation; schema-4 evidence was unchanged.
 
 ### Watch completion is independent of stream EOF
 

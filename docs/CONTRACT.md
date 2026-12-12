@@ -10,8 +10,10 @@ retryability, resource ownership, or destructive operations.
 ## Authority and evidence
 
 - [Architecture](ARCHITECTURE.md) explains the guarantees; this ledger identifies
-  them. [v8](../schemas/result-v8.schema.json) defines the current representation;
-  v1 was frozen wire history and now lives with the archived Go implementation.
+  them. The active [request](../schemas/request-v8.schema.json) and
+  [result](../schemas/result-v8.schema.json) schemas define the wire format.
+  Only the latest generation lives in this tree. Use Git history or release
+  tags for earlier generations.
 - Native live suites are available for manual pre-release verification against
   SSH-reachable targets. Release CI verifies Linux helpers over disposable
   strict-host-key SSH (docs/MAINTENANCE.md).
@@ -184,7 +186,7 @@ See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files refer
 
 | ID | Required behavior | JSON path | Executable evidence |
 | --- | --- | --- | --- |
-| WIRE-009 | Active requests and results use schema 8. Published v7.0.0 and v6 validators are frozen. | `schema_version` | [v7 schemas](../tests/contracts.rs:frozen_v7_schemas_are_immutable); [v6 schemas](../tests/contracts.rs:frozen_v6_schemas_are_immutable); [coverage](../tests/contracts.rs:active_fixtures_and_cases_cover_every_schema_operation) |
+| WIRE-009 | Requests and results use schema 8. Keep only the active pair in `schemas/`. Every request operation has a result operation, and every result operation has a DTO case or fixture. | `schema_version`, `operation` | [schema inventory](../tests/contracts.rs:only_active_schemas_are_present) and [operation coverage](../tests/contracts.rs:active_fixtures_and_cases_cover_every_schema_operation) |
 | CALLER-001 | Optional Run launch identity is resolved from remote metadata and a private caller ledger. An unexpired tag reuses the original key for the same launch payload and refuses a different one before SSH. Explicit identities take precedence. | `data.run.generation`, `data.run.run_id`, `error.code` | [tag replay and local refusal](../tests/acceptance/caller_v7.rs:run_tag_retries_across_processes_and_wait_passes_exit_code) |
 | FS-014 | Existing-file writes and patches use an explicit or previously observed SHA-256 for remote CAS. Missing observations cause a validation-stage `PRECONDITION_REQUIRED` before SSH. A corrupt ledger is treated as empty. | `error.recovery`, `data.sha256`, `data.mutation` | [local refusal and corrupt cache](../tests/acceptance/caller_v7.rs:local_observation_enables_cas_and_corruption_refuses_before_ssh); [live CAS](../tests/live/files.rs:caller_cas_images_and_default_directory_exclusions) |
 | RUN-009 | Wait observes RH02 FOLLOW until leader completion, loss, cancellation or a local timeout. A local interruption preserves the most recent available snapshot and leaves the Run active. Wait exits with the remote status, 128 plus the recognized signal number, 124 on timeout, 130/143 on local cancellation or 255 on loss. An observed lost Run uses a successful envelope. A `last` cursor resumes the previous delivered offset. | `data.run.status`, `data.run.completion`, `data.stdout.next`, `data.stderr.next`, `error.code` | [timeout then completion](../tests/acceptance/caller_v7.rs:wait_timeout_preserves_snapshot_and_run_can_finish); [SSH stream and resume](../tests/live/runs.rs:caller_start_and_stream_wait_across_processes) |

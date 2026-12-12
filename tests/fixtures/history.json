@@ -127,9 +127,9 @@
     "id": "HIST-RS-WIRE-001",
     "origin": "2611324",
     "contract": "WIRE-001",
-    "mechanism_test": "tests/contracts.rs:published_v2_validator_detects_closed_object_growth",
+    "mechanism_test": "tests/contracts.rs:active_validator_detects_closed_object_growth",
     "conformance_test": null,
-    "gap": "v4.1.0 is the documented pre-policy exception; current DTO cases are checked against its published v2 validator baseline before another producer may retain schema version 2."
+    "gap": "v4.1.0 is the documented pre-policy exception; the active validator checks closed objects. Historical validators remain in Git tags."
   },
   {
     "id": "HIST-RS-SSH-002",

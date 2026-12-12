@@ -11,7 +11,7 @@ owns the pane it returns `SESSION_BUSY`; the agent drives that program with
 `session send/read` or interrupts it with `session recover`. The session surface
 is intentionally frozen at create/list/exec/send/read/attach/recover/close: it
 owns terminal state, not windows, layouts, process management, or scheduling.
-Schema v3 recognizes `attach` but refuses it with `USAGE_ERROR`; agents use
+The active schema recognizes `attach` but refuses it with `USAGE_ERROR`; agents use
 send/read rather than an unrepresentable attached terminal.
 
 `session send --data` is verbatim. It does not interpret backslash escapes.

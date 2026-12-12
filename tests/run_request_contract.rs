@@ -1,15 +1,15 @@
-//! Acceptance of the planned request vocabulary, independent of CLI wiring.
+//! Acceptance of the active request vocabulary, independent of CLI wiring.
 use serde_json::{Value, json};
 
 fn validator() -> jsonschema::Validator {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v5.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v8.schema.json"))
         .unwrap_or_else(|error| panic!("schema JSON: {error}"));
     jsonschema::validator_for(&schema).unwrap_or_else(|error| panic!("schema: {error}"))
 }
 
 fn start() -> Value {
     json!({
-        "schema_version": 5, "operation": "run.start", "host": "gpu",
+        "schema_version": 8, "operation": "run.start", "host": "gpu",
         "params": {
             "generation": "a".repeat(32),
             "key": format!("2000000000-{}", "b".repeat(64)),
@@ -37,12 +37,16 @@ fn structured_requests_keep_program_boundaries_and_explicit_environment() {
         "program",
         "environment",
     ] {
-        let mut invalid = request.clone();
-        invalid["params"]
+        let mut candidate = request.clone();
+        candidate["params"]
             .as_object_mut()
             .unwrap_or_else(|| panic!("params"))
             .remove(field);
-        assert!(!schema.is_valid(&invalid), "missing {field}");
+        assert_eq!(
+            schema.is_valid(&candidate),
+            field != "program",
+            "missing {field}"
+        );
     }
 }
 
@@ -68,6 +72,9 @@ fn invalid_or_ambiguous_requests_are_refused_by_the_contract() {
         ("key", json!("reusable-name")),
         ("deadline_ms", json!(0)),
         ("unknown", json!(true)),
+        ("tree", json!("project")),
+        ("subdir", json!("src")),
+        ("containment", json!("unknown")),
     ] {
         let mut invalid = start();
         invalid["params"][field] = value;
@@ -105,7 +112,7 @@ fn control_and_observation_requests_do_not_accept_launch_payloads() {
             params["signal"] = json!("TERM");
         }
         let mut request =
-            json!({"schema_version": 5, "operation": operation, "host": "gpu", "params": params});
+            json!({"schema_version": 8, "operation": operation, "host": "gpu", "params": params});
         assert!(schema.is_valid(&request), "{request}");
         request["params"]["program"] = json!({"argv": ["echo"]});
         assert!(!schema.is_valid(&request));

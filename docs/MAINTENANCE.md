@@ -11,24 +11,17 @@ compatibility generation, not a release train.
 
 A producer may keep its current schema version only when every DTO shape it can
 emit is accepted by the published compatibility validator for that generation.
-All actual DTO cases must pass the active schema v8. Published v5.1.0 schema-3
-request/result validators and fixtures remain frozen and digest-protected.
-Published v5.2.0 schema-4 and v5.3 schema-5 validators and fixtures are also
-frozen. The published v6 request and result schemas and their result fixtures
-remain frozen and digest-protected. The published v7.0.0 request and result
-validators are frozen in `schemas/compat/`. Schema 8 adds Device Mode and two
-tree refusals. Schema 7 adds caller-assisted inputs, Run
-wait, session screen snapshots and image reads, host briefs, local policy refusals and the compact MCP profiles. Schema 6 adds Run containment and FOLLOW pages. Tunnel results replace
-`status` with `master_alive` and `destination_evidence`. Schema 5 adds
-bounded file/Run/session observations and executable range continuations;
-callers must use its validator and honor explicit coverage and retention gaps.
-Schema 4 adds required recovery evidence and replaces search/list shapes; callers
-must update their validator and continuation handling. Durable v5 Run and
-changeset records remain compatible. Preserved v4 payloads
-projected onto their frozen v2 envelope continue to pass the published validator
-in `schemas/compat/result-v2-v4.1.0.schema.json`. That baseline is a
-byte-for-byte copy from the v4.1.0 tag, protected by a SHA-256 assertion and CI;
-it is test input, not a second active schema authority.
+
+Keep only the latest active generation in the repository. Today that means
+[request v8](../schemas/request-v8.schema.json) and
+[result v8](../schemas/result-v8.schema.json). On a generation bump, replace
+both files and migrate the fixtures and contract tests together. Retrieve older
+validators and fixtures from Git history or release tags. When reviewing a
+same-generation change, use the published tag for the compatibility comparison.
+All DTO cases and result fixtures must pass the active validator. Every request
+operation must have a corresponding result operation, and every result operation
+must have a DTO case or fixture. Schema 8 adds Device Mode and two tree refusals.
+Wire schema retention does not change durable Run or changeset compatibility.
 
 The active schema may still be clarified or widened when that condition holds;
 the schema, DTO cases, agent documentation and validators change together. If a

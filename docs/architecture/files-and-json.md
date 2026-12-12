@@ -90,7 +90,7 @@ single-transfer success and must not be silently normalized.
 Every `--json` command emits one line:
 
 ```json
-{"schema_version":4,"operation":"exec","ok":true,"host":"gpu","data":{"execution":{"status":"completed","exit_code":0},"cleanup":{"status":"not_attempted"},"output":{"kind":"streams","stdout":{"content":"","bytes":0,"truncated":false},"stderr":{"content":"","bytes":0,"truncated":false}},"duration_ms":1},"error":null}
+{"schema_version":8,"operation":"exec","ok":true,"host":"gpu","data":{"execution":{"status":"completed","exit_code":0},"cleanup":{"status":"not_attempted"},"output":{"kind":"streams","stdout":{"content":"","bytes":0,"truncated":false},"stderr":{"content":"","bytes":0,"truncated":false}},"duration_ms":1},"error":null}
 ```
 
 The top-level envelope is fixed. Operation data uses these canonical paths:
@@ -101,7 +101,7 @@ The top-level envelope is fixed. Operation data uses these canonical paths:
 | session create/list | `session_id` | `data.sessions[]` for list |
 | session exec | `data.session_id`, `data.session_ref` | `data.execution`, `data.output.kind == "pty"`, `data.output.content` |
 | session recover | `data.session_id`, `data.session_ref` | `data.session_preserved`, `data.foreground` when busy |
-| tunnel open/list | `data.tunnel_id` / `data.tunnels[].tunnel_id` | `data.status` / `data.tunnels[].status` |
+| tunnel open/list | `data.tunnel_id` / `data.tunnels[].tunnel_id` | `data.master_alive`, `data.destination_evidence` (per item for list) |
 | session read | `data.session_id`, `data.session_ref` | `data.content`, `data.encoding == "utf-8"` |
 | hosts | — | `data.hosts[]`, discovery metadata |
 | audit | — | `data.entries[]` |
@@ -119,7 +119,8 @@ Use explicit REPL input to exit it; recover never types an exit command.
 `session read` retains raw terminal content rather than removing apparent echoes.
 
 Incremental reads also carry `from`, `next` and `more`. Agents branch on
-`error.code`, never on `error.message`. The authoritative Rust machine-readable
-contract is `schemas/result-v4.schema.json`. The frozen v1 schema is archived
-with the historical Go implementation; current command availability is defined by `rhost --help`.
-`session attach` is recognized but always returns a v4 `USAGE_ERROR`.
+`error.code`, never on `error.message`. The repository keeps only the active
+[request](../../schemas/request-v8.schema.json) and
+[result](../../schemas/result-v8.schema.json) schemas. Earlier generations
+remain available in Git history and release tags. Use `rhost --help` for
+current command availability. `session attach` always returns `USAGE_ERROR`.

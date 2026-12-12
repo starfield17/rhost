@@ -1,4 +1,4 @@
-//! Native, schema-v2 live acceptance for the Rust candidate.
+//! Native live acceptance for the active wire contract.
 //!
 //! Cargo only exposes this target with the `live-tests` feature. This keeps the
 //! normal local suite hermetic without disabling individual cases. The Make
