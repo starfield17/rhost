@@ -16,6 +16,9 @@
 #include <sys/mount.h>
 #include <sys/xattr.h>
 #include <sys/syscall.h>
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE 2
+#endif
 
 /* A private start worker becomes the mount owner before forking its monitor.
  * Only regular, singly linked, account-owned trees are exchangeable. */

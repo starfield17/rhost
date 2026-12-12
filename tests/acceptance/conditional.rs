@@ -2,7 +2,11 @@ use crate::support::{Harness, envelope};
 #[test]
 fn cursor_and_geometry_are_checked_after_locking_before_input() -> Result<(), String> {
     let h = Harness::open("pane-guards")?;
-    crate::hosts::local_host(&h)?;
+    h.stub(
+        "ssh",
+        "for argument in \"$@\"; do remote=\"$argument\"; done\nexec /bin/bash -c \"$remote\"",
+    )?;
+    h.stub("setsid", crate::hosts::LOCAL_SETSID)?;
     let remote = h.path("remote");
     let session = remote.join("sessions/s_ab");
     std::fs::create_dir_all(&session).map_err(|e| e.to_string())?;

@@ -72,7 +72,7 @@ static void command_child(int directory,int lock,rh_start *q,int out[2],int err[
     close(out[1]);close(err[1]);close(directory);
     if(write(ack[1],&ok,1)!=1 || !ok)_exit(126);
     close(ack[1]);
-    if(!q->inherit)environ=NULL;
+    if(!q->inherit){char **empty=calloc(1,sizeof *empty);if(!empty)_exit(126);environ=empty;}
     for(size_t i=0;i<q->envc;i++) {
         char *equals=strchr(q->env[i],'=');*equals=0;
         if(setenv(q->env[i],equals+1,1)<0)_exit(126);
