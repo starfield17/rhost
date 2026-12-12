@@ -1,5 +1,4 @@
 /* Standalone C99 helper: bounded requests and remote-owned process evidence. */
-#define _POSIX_C_SOURCE 200809L
 #include "state.h"
 #include "mux.h"
 #include "json.h"

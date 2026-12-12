@@ -134,3 +134,14 @@ fn fixed_helper_requires_an_exact_remote_path_and_full_optional_pin() {
     }
     assert!(Fixed::new("~/tools/helper".into(), Some("bad".into())).is_err());
 }
+
+#[test]
+fn freebsd_amd64_uses_native_source_profile() -> Result<(), String> {
+    let target = target::Target::observed("FreeBSD\namd64\n", None).map_err(|e| e.message)?;
+    assert_eq!(target.abi(), "freebsd-x86_64");
+    assert!(!artifact::supported(&target));
+    let script = sources::script("~/cache", "prepared", &target.abi());
+    assert!(script.contains("cc -std=c99 -O2 -Wall -Wextra"));
+    assert!(script.contains("freebsd-x86_64"));
+    Ok(())
+}

@@ -107,7 +107,12 @@ pub fn script(cache: &str, marker: &str, target: &str) -> String {
             "cat > \"$tmp/{name}\" <<'{delimiter}'\n{source}{delimiter}\n"
         ));
     }
-    script.push_str(&format!("cc -std=c99 -O2 '-DRHOST_SOURCE_DIGEST=\"{digest}\"' \"$tmp/\"*.c -o \"$tmp/rhost-helper\"\n"));
+    let warnings = if target.starts_with("freebsd-") {
+        " -Wall -Wextra"
+    } else {
+        ""
+    };
+    script.push_str(&format!("cc -std=c99 -O2{warnings} '-DRHOST_SOURCE_DIGEST=\"{digest}\"' \"$tmp/\"*.c -o \"$tmp/rhost-helper\"\n"));
     script.push_str(&format!(
         "\"$tmp/rhost-helper\" --install-cache {} {digest} '' {}\nprintf '%s\\n' {}\n",
         crate::shell::path_quote(cache),

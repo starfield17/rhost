@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __FreeBSD__
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
 int rh_boot_id(char out[37]) {
     out[0]=0;
 #ifdef __linux__
@@ -16,6 +20,16 @@ int rh_boot_id(char out[37]) {
         else if(!((bytes[i]>='0'&&bytes[i]<='9')||(bytes[i]>='a'&&bytes[i]<='f')))return 0;
     }
     memcpy(out,bytes,36);out[36]=0;return 1;
+#elif defined(__FreeBSD__)
+    /* kern.boottime can move on clock corrections. Use the per-boot random bytes. */
+    unsigned char id[16]={0},zero[16]={0};
+    size_t size=sizeof id;
+    if(sysctlbyname("kern.boot_id",id,&size,NULL,0)<0 || size!=sizeof id ||
+       !memcmp(id,zero,sizeof id))return 0;
+    char hex[33];rh_hex(id,sizeof id,hex);
+    for(size_t i=0,j=0;i<36;i++)
+        out[i]=(i==8 || i==13 || i==18 || i==23)?'-':hex[j++];
+    out[36]=0;return 1;
 #else
     return 0;
 #endif

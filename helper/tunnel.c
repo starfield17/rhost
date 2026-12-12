@@ -1,4 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
 /* Persistent RH02 outbound TCP multiplexer for local and SOCKS5 forwards. */
 #include "tunnel.h"
 #include "mux.h"

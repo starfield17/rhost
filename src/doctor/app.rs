@@ -1,6 +1,6 @@
 //! Capability probing. The probe is read-only and runs through the same
 //! execution path as real work, so a successful probe also proves batch
-//! authentication, a usable bash, session creation, and completion evidence.
+//! authentication, a usable shell, session creation, and completion evidence.
 use crate::domain::{ExecOutcome, Execution};
 use crate::remote::exec::{self, Request};
 use crate::transport::{Client, MasterStatus};

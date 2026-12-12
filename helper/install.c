@@ -1,4 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
 #include "state.h"
 #include <fcntl.h>
 #include <stdio.h>

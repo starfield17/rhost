@@ -3596,6 +3596,7 @@
                       "enum": [
                         "procfs",
                         "kern.bootsessionuuid",
+                        "kern.boot_id",
                         "kern.boottime",
                         "unknown"
                       ]
@@ -3681,6 +3682,7 @@
                       "enum": [
                         "procfs",
                         "kern.bootsessionuuid",
+                        "kern.boot_id",
                         "kern.boottime"
                       ]
                     },

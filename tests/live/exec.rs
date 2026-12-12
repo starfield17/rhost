@@ -97,11 +97,29 @@ fn timeout_and_sigint_stop_the_owned_remote_process_group() -> Result<(), String
     let remote = live.remote_dir()?;
     let marker = format!("{remote}/started");
     let token = unique("rlive-owned-process");
-    let program = format!(
-        "printf ready > {}; exec -a {} sleep 300",
-        shell_quote(&marker),
-        shell_quote(&token)
-    );
+    // FreeBSD sh lacks Bash's exec -a. Give sleep the same unique argv[0]
+    // through a private symlink so process disappearance remains observable.
+    let freebsd =
+        live.exec("uname -s")?.value["data"]["output"]["stdout"]["content"] == "FreeBSD\n";
+    let program = if freebsd {
+        let path = shell_quote(&format!("{remote}/{token}"));
+        format!(
+            "ln -s /bin/sleep {path} && printf ready > {} && exec {path} 300",
+            shell_quote(&marker)
+        )
+    } else {
+        format!(
+            "printf ready > {}; exec -a {} sleep 300",
+            shell_quote(&marker),
+            shell_quote(&token)
+        )
+    };
+    let ps = if freebsd {
+        "ps -Aww -o args="
+    } else {
+        "ps -eo args"
+    };
+    let find = format!("{ps} | grep -F {} | grep -v grep", shell_quote(&token));
     let child = live
         .command(&["--json", "exec", &host, "--command", &program])
         .spawn()
@@ -110,6 +128,7 @@ fn timeout_and_sigint_stop_the_owned_remote_process_group() -> Result<(), String
         let probe = live.exec(&format!("test -e {}", shell_quote(&marker)))?;
         Ok(number(&probe.value, "/data/execution/exit_code")? == 0)
     })?;
+    poll(|| Ok(number(&live.exec(&find)?.value, "/data/execution/exit_code")? == 0))?;
     let status = std::process::Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
@@ -124,10 +143,7 @@ fn timeout_and_sigint_stop_the_owned_remote_process_group() -> Result<(), String
         "confirmed_stopped"
     );
     poll(|| {
-        let probe = live.exec(&format!(
-            "ps -eo args | grep -F {} | grep -v grep",
-            shell_quote(&token)
-        ))?;
+        let probe = live.exec(&find)?;
         Ok(number(&probe.value, "/data/execution/exit_code")? != 0)
     })?;
     live.cleanup_remote(&remote)

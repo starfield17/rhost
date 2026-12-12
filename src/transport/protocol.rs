@@ -96,9 +96,9 @@ pub fn new_nonce() -> Result<InvocationToken, std::io::Error> {
     InvocationToken::new(hex).map_err(|error| io::Error::other(error.to_string()))
 }
 
-/// The bash script executed on the remote host.
+/// The shell script executed on the remote host.
 ///
-/// It runs under a login shell (`bash -lc`) inside a new session, so
+/// It runs inside a dedicated session, so
 /// `$$` is the session and process-group leader and the whole command can be
 /// stopped with `kill -TERM -$$`. The script always exits 0: the command's real
 /// status rides in the completion marker, which keeps the ssh-level exit status
@@ -113,7 +113,8 @@ pub(crate) fn build_guarded_script(
     let expected = crate::shell::quote(expected.as_str());
     let begin = begin_token(spec.nonce);
     let mut script = format!(
-        "IFS= read -r rhost_boot < /proc/sys/kernel/random/boot_id 2>/dev/null || rhost_boot=''\nif [ -z \"$rhost_boot\" ]; then printf '{boundary}{begin}\\n{boundary}{marker}:256\\n'; exit 0; fi\nif [ \"$rhost_boot\" != {expected} ]; then printf '{boundary}{begin}\\n{boundary}{marker}:257\\n'; exit 0; fi\n"
+        "if [ \"$(uname -s)\" = FreeBSD ]; then rhost_boot=$({}); else IFS= read -r rhost_boot < /proc/sys/kernel/random/boot_id 2>/dev/null || rhost_boot=''; fi\nif [ -z \"$rhost_boot\" ]; then printf '{boundary}{begin}\\n{boundary}{marker}:256\\n'; exit 0; fi\nif [ \"$rhost_boot\" != {expected} ]; then printf '{boundary}{begin}\\n{boundary}{marker}:257\\n'; exit 0; fi\n",
+        super::boot::FREEBSD_ID
     );
     script.push_str(&build_script(spec, separator));
     script
@@ -150,7 +151,7 @@ pub fn build_script(spec: &ExecSpec<'_>, separator: Separator) -> String {
         script.push_str(&format!("export {key}={}\n", crate::shell::quote(value)));
     }
     // The begin marker is emitted immediately before the command's output. The
-    // wrapper runs under `bash -lc`, which sources the login profile first; a
+    // wrapper may run under `bash -lc`, which sources the login profile first. A
     // noisy profile's stdout would otherwise be prepended to the command's own
     // output.
     script.push_str(&format!(
@@ -181,7 +182,15 @@ pub fn wrap_script(script: &str) -> String {
     let inner = format!("eval \"$(printf %s {encoded} | base64 -d)\"");
     // Keep the bootstrap alive while Perl runs. The child can create a new
     // session even when the bootstrap itself is already a process-group leader.
-    let bootstrap = "if command -v setsid >/dev/null 2>&1; then exec setsid bash -lc \"$1\"; fi; \
+    // sshd normally made the remote command a session leader already.
+    // Require evidence before relying on that group for timeout cleanup.
+    let bootstrap = "if [ \"$(uname -s)\" = FreeBSD ]; then \
+            if [ \"$(ps -o sid= -p $$ | tr -d \" \")\" = \"$$\" ] && [ \"$(ps -o pgid= -p $$ | tr -d \" \")\" = \"$$\" ]; then \
+                if command -v bash >/dev/null 2>&1; then exec bash -lc \"$1\"; fi; \
+                exec /bin/sh -c \"$1\"; \
+            fi; \
+        fi; \
+        if command -v setsid >/dev/null 2>&1; then exec setsid bash -lc \"$1\"; fi; \
         if command -v perl >/dev/null 2>&1; then \
             perl -MPOSIX=setsid -e \"defined(setsid()) or die; exec @ARGV or die\" -- bash -lc \"$1\"; \
             exit $?; \

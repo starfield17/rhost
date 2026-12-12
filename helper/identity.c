@@ -2,11 +2,20 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __FreeBSD__
+#include <sys/param.h>
+#include <sys/sysctl.h>
+#endif
 int rh_binary_hash(const char *executable,char out[65]){
     int fd=-1;
 #ifdef __linux__
     /* This kernel-owned link names the running image, including an unlinked one. */
     fd=open("/proc/self/exe",O_RDONLY|O_CLOEXEC);
+#elif defined(__FreeBSD__)
+    int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_PATHNAME,-1};
+    char path[MAXPATHLEN];size_t size=sizeof path;
+    if(sysctl(mib,4,path,&size,NULL,0)==0 && size>1 && path[size-1]==0)
+        fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
 #endif
     if(fd<0)fd=open(executable,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return 0;struct stat before,after;int ok=0;

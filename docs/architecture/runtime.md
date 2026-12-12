@@ -17,9 +17,11 @@ does not terminate already accepted channels. `--fresh` on exec and doctor uses
 initialize the shared socket directory. Tunnel masters use a separate namespace.
 
 The remote wrapper passes the base64 payload through the account's login shell
-to `/bin/sh`. The bootstrap creates a session with `setsid` when available or
-uses Perl's `POSIX::setsid`. The wrapper then runs under `bash -lc` as the
-session and process-group leader. Cleanup checks the recorded start time, process
+to `/bin/sh`. On FreeBSD the bootstrap can reuse the dedicated SSH session
+when `ps` confirms that its PID equals both the session and process-group IDs.
+It then execs `bash -lc` if available or `/bin/sh -c` otherwise. The standard
+bootstrap creates a session with `setsid` or Perl's `POSIX::setsid` and runs
+`bash -lc` as its leader. Cleanup checks the recorded start time, process
 group ID, and the session-leader flag from `ps` before signaling the group.
 
 ## Primary command

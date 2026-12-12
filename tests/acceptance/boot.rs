@@ -130,3 +130,45 @@ exec sleep 10"#,
     assert_eq!(h.tool_calls("ssh").len(), 1);
     Ok(())
 }
+
+#[test]
+fn freebsd_uses_random_kernel_bytes_or_unknown() -> Result<(), String> {
+    let h = Harness::open("boot-freebsd")?;
+    h.stub(
+        "ssh",
+        r#"echo 'debug1: Server host key: example SHA256:placeholder' >&2
+exec /bin/sh -s"#,
+    )?;
+    h.stub("uname", "echo FreeBSD")?;
+    let schema: serde_json::Value =
+        serde_json::from_str(crate::support::SCHEMA).map_err(|e| e.to_string())?;
+    let validator = jsonschema::validator_for(&schema).map_err(|e| e.to_string())?;
+    for (raw, expected) in [
+        ("0123456789abcdef", "30313233-3435-3637-3839-616263646566"),
+        ("short", "unknown"),
+        ("0123456789abcdef0", "unknown"),
+        (&r"\000".repeat(16), "unknown"),
+        ("", "unknown"),
+    ] {
+        h.stub(
+            "sysctl",
+            &format!(
+                r#"case "$*" in
+                '-b kern.boot_id') printf '{raw}';;
+                '-n kern.boottime') echo '{{ sec = 123, usec = 0 }}';;
+                *) exit 1;;
+            esac"#
+            ),
+        )?;
+        let (_, v) = envelope(&h, &["observe", "gpu", "--json"])?;
+        assert_eq!(v["data"]["boot_id"], expected, "{v}");
+        let source = if expected == "unknown" {
+            "unknown"
+        } else {
+            "kern.boot_id"
+        };
+        assert_eq!(v["data"]["boot_id_source"], source, "{v}");
+        assert!(validator.is_valid(&v), "{v}");
+    }
+    Ok(())
+}

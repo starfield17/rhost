@@ -31,8 +31,12 @@ const CAPABILITIES: [&str; 11] = [
 
 const BOOT_BLOCK: &str = r#"em() { printf '%s=%s\n' "$1" "$2"; }
 boot=""
-if [ -r /proc/sys/kernel/random/boot_id ]; then IFS= read -r boot < /proc/sys/kernel/random/boot_id; fi
-[ -n "$boot" ] || boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]')
+if [ "$(uname -s)" = FreeBSD ]; then
+  boot=$(@FREEBSD_ID@)
+else
+  if [ -r /proc/sys/kernel/random/boot_id ]; then IFS= read -r boot < /proc/sys/kernel/random/boot_id; fi
+  [ -n "$boot" ] || boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]')
+fi
 em boot_id "$boot"
 "#;
 
@@ -242,7 +246,7 @@ fn parse(stdout: &str) -> BTreeMap<String, String> {
 }
 
 fn script(limit: usize, cached_boot: Option<&str>) -> String {
-    let mut script = String::from(BOOT_BLOCK);
+    let mut script = BOOT_BLOCK.replace("@FREEBSD_ID@", crate::transport::boot::FREEBSD_ID);
     if let Some(boot) = cached_boot {
         script.push_str(&format!(
             "if [ \"$boot\" != {} ]; then\n",
@@ -268,7 +272,15 @@ if [ -f "$p" ] && [ ! -L "$p" ]; then
   if [ -r "$p" ] && command -v base64 >/dev/null 2>&1; then
     (
       exec 9< "$p" || exit 0
-      [ -f /dev/fd/9 ] && [ ! -L "$p" ] && [ "$p" -ef /dev/fd/9 ] || exit 0
+      if [ "$(uname -s)" = FreeBSD ]; then
+        # Base systems without fdescfs can stat the open descriptor via stdin.
+        opened=$(LC_ALL=C stat -f '%d:%i:%HT' <&9) || exit 0
+        case "$opened" in *":Regular File") ;; *) exit 0 ;; esac
+        current=$(LC_ALL=C stat -f '%d:%i:%HT' "$p") || exit 0
+        [ "$opened" = "$current" ] || exit 0
+      else
+        [ -f /dev/fd/9 ] && [ ! -L "$p" ] && [ "$p" -ef /dev/fd/9 ] || exit 0
+      fi
       data=$(set -o pipefail; head -c {read} <&9 | base64 | tr -d '\n') || exit 0
       em instr_encoding base64
       em instr_data "$data"

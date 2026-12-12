@@ -1,6 +1,6 @@
 # rhost
 
-**Operate SSH-reachable Linux hosts from coding agents or scripts over standard OpenSSH.**
+**Operate SSH-reachable Linux and FreeBSD hosts from coding agents or scripts over standard OpenSSH.**
 
 [![CI](https://github.com/starfield17/rhost/actions/workflows/ci.yml/badge.svg)](https://github.com/starfield17/rhost/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/starfield17/rhost)](https://github.com/starfield17/rhost/releases/latest)
@@ -105,8 +105,26 @@ EOF
 | Helper cache/build policy, `error.code` recovery, safety | Policy & recovery tables | [NATIVE.md](skills/rhost/references/NATIVE.md#preparation-policies), [RECOVERY.md](skills/rhost/references/RECOVERY.md), [SAFETY.md](skills/rhost/references/SAFETY.md) |
 
 - **Diagnosis vs. preparation**: `rhost doctor` probes shell tools and resolved `command -v` paths (`ok:true` means the probe completed; inspect `capabilities`). Native `fs.*` and `run.*` prepare the C99 helper automatically; `rhost helper prepare` returns `generation`, `remote_time_unix`, and helper identity explicitly (`rhost helper status` reads an existing namespace without creating one).
-- **Remote requirements**: `exec` and `doctor` require `/bin/sh`, `bash`, `ps`, `base64`, and either `setsid` or Perl with `POSIX::setsid`. `session` requires `bash`, `tmux`, `flock` (`session attach` is refused with `USAGE_ERROR`); resumable/checksum transfers require `rsync`; native `fs.*` and `run.*` require only POSIX `sh` utilities to bootstrap the C99 helper (no remote Python or `tmux`).
+- On Linux, `exec` and `doctor` require `/bin/sh`, `bash`, `ps`, `base64`, and either `setsid` or Perl with `POSIX::setsid`. `session` requires `bash`, `tmux`, `flock` (`session attach` is refused with `USAGE_ERROR`); resumable/checksum transfers require `rsync`; native `fs.*` and `run.*` require only POSIX `sh` utilities to bootstrap the C99 helper (no remote Python or `tmux`).
 - **Schema and boundaries**: Public JSON uses schema v9 in this tree; branch on `error.code` and `error.recovery`, not prose. See [state discovery and retention](skills/rhost/references/FILES.md#state-discovery-and-retention) for `run.list`, `fs.changeset.list`, `state.list`, `state.usage`, and `state.prune`. `rhost` does not manage SSH credentials, system packages, Git branches/worktrees, or job scheduling.
+
+## FreeBSD remote support
+
+Verified over SSH on FreeBSD 15.2-RC2 amd64. The base system provides the
+shell tools and C99 compiler needed for the supported operations. Automatic
+helper preparation uses a verified cache or builds locally on the remote
+host with `cc`. Release helper downloads remain Linux-only.
+
+| Capability | Status | Behavior |
+| --- | --- | --- |
+| `exec`, `doctor`, `brief`, connection reuse | Supported | With Bash absent, use POSIX commands under `/bin/sh`. Doctor reports missing tools individually. |
+| `observe`, `wait --after-boot`, boot guards | Supported | `kern.boot_id` identifies the boot. Without reliable bytes, observation degrades to `unknown` and cannot satisfy wait. |
+| Native file read, write, patch and changeset apply | Supported | Hash guards, no-follow opens and kernel file locking work without a `flock` command. |
+| Detached PGID Runs | Supported | Start, poll, wait, read logs with `run read` and cancel with `run signal --sig TERM`. |
+| Waited local egress | Supported | Verified HTTP over RH02 with `--egress-via-local` and an explicit allowed destination. |
+| Sessions and guarded terminal input | Degraded | Base systems lack tmux, Bash and the flock utility. Create and list report `REMOTE_DEPENDENCY_MISSING`. Only refusal was verified. |
+| Run autopsy | Degraded | Terminal records report `wait4` usage. Live Linux procfs inspection returns `UNSUPPORTED_REMOTE_OS`. |
+| cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
 
 ## Docs, schemas, and verification
 

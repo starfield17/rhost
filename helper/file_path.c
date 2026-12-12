@@ -47,6 +47,10 @@ int f_directory(const char *path,int parents,f_error *e){
             if(mkdirat(dir,part,0700)<0 && errno!=EEXIST){f_os_error(e,0);goto fail;}
             child=openat(dir,part,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         }
+#ifdef __FreeBSD__
+        /* FreeBSD reports EMLINK for an O_NOFOLLOW symlink. */
+        if(child<0 && errno==EMLINK)errno=ELOOP;
+#endif
         if(child<0){f_os_error(e,0);goto fail;}close(dir);dir=child;
     }
     free(copy);return dir;
@@ -61,6 +65,9 @@ int f_parent(const char *path,int parents,char **name,f_error *e){
 }
 int f_open(int dir,const char *name,int changed,f_error *e){
     int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+#ifdef __FreeBSD__
+    if(fd<0 && errno==EMLINK)errno=ELOOP;
+#endif
     if(fd<0){f_os_error(e,changed);return -1;}struct stat st;
     if(fstat(fd,&st)<0){f_os_error(e,changed);close(fd);return -1;}
     if(!S_ISREG(st.st_mode)){f_fail(e,"INVALID_TARGET","target is not a regular file");close(fd);return -1;}return fd;

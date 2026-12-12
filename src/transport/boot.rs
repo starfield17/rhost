@@ -91,3 +91,12 @@ impl Client {
         "unknown"
     }
 }
+
+/// Format the kernel's 16 random bytes identically to helper/host.c.
+/// A wall-clock boot timestamp can change without a reboot.
+pub(crate) const FREEBSD_ID: &str = r#"sysctl -b kern.boot_id 2>/dev/null | od -An -v -tx1 | awk '
+{ for (i=1; i<=NF; i++) hex=hex $i }
+END {
+    if (length(hex)==32 && hex ~ /^[0-9a-f]+$/ && hex ~ /[1-9a-f]/)
+        print substr(hex,1,8) "-" substr(hex,9,4) "-" substr(hex,13,4) "-" substr(hex,17,4) "-" substr(hex,21)
+}'"#;

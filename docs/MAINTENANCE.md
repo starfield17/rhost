@@ -124,6 +124,23 @@ Device Mode writes the resolved working directory into new Run records. Earlier
 records remain readable by Run observation, and anchored pull requires that cwd
 evidence.
 
+## FreeBSD remote verification
+
+FreeBSD amd64 is a remote source-build target (`freebsd-x86_64`). Keep
+the Linux release inventory and exact-binary gates unchanged. Verify the
+[capability matrix](../README.md#freebsd-remote-support) manually over SSH
+with a base system and native Clang using `-std=c99 -Wall -Wextra -Werror`.
+No extra libraries or package installation are required.
+
+Run `make test-live-exec` with explicit `RHOST_TEST_HOST` and `RHOST_BIN`.
+The full transport and session fixtures assume optional tools. On a base
+host check doctor paths, brief, missing-tmux refusal and connection reuse.
+Compare the observed ID with helper metadata before and after an authorized
+reboot. Check same-boot timeout, pinned wait through helper readiness and
+rejection of a stale guard. Exercise guarded edits, changesets, detached
+Run logs and cancellation across invocations, waited HTTP egress and all
+Linux-only refusals. Keep real host details and transcripts untracked.
+
 ## Publication procedure
 
 1. Verify the version in `Cargo.toml` and its plugin mirrors. Run `make check`

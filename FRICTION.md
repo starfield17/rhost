@@ -37,7 +37,10 @@ Format:
 - What happened: one Linux smoke run returned FILE_CONFLICT for an applied,
   inactive changeset with no pending cleanup. The same case passed in the full
   gate. A separate clock probe observed time(NULL) lag CLOCK_REALTIME by
-  under a millisecond across four second boundaries.
+  under a millisecond across four second boundaries. A second Linux occurrence
+  in `make check` (6.13 s acceptance suite) had the same applied, inactive,
+  cleanup-complete record after the four-second expiry wait. Query succeeded
+  and the separate prune process refused. The next unchanged smoke suite passed.
 - Current workaround: none. The assertion, selector and timing remain unchanged.
 - Proposed resolution: trace both clocks during prune to confirm the boundary
   race before changing the shared Run and changeset clock source.

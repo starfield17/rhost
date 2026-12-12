@@ -1,4 +1,6 @@
+#ifndef __FreeBSD__
 #define _XOPEN_SOURCE 700
+#endif
 #include "state.h"
 #include "mux.h"
 #include "lazy.h"
@@ -92,6 +94,14 @@ static int submit(uint32_t kind,rh_reader *r) {
     rh_cgroup group=RH_CGROUP_INIT;
     int startup[2]={-1,-1};
     if(strcmp(q.generation,s.generation)){error="NAMESPACE_MISMATCH";goto refused;}
+#ifdef __FreeBSD__
+    if(q.cgroup || q.lazy || q.ephemeral){
+        const char *reason=q.cgroup?"cgroup containment requires Linux cgroup v2":
+            q.lazy?"lazy requires the Linux FUSE ABI":"ephemeral requires Linux namespaces and overlayfs";
+        rh_state_close(&s);rh_start_free(&q);
+        return rh_refuse(kind,"UNSUPPORTED",reason);
+    }
+#endif
     uint64_t now;
     if(!rh_clock(&s,&now)){error="STATE_UNAVAILABLE";goto refused;}
     if(q.expiry<=now || q.expiry-now>604800){error="REQUEST_EXPIRED";goto refused;}

@@ -14,6 +14,9 @@ id=
 case "$os" in
  Linux)
     if IFS= read -r id < /proc/sys/kernel/random/boot_id; then source=procfs; fi ;;
+ FreeBSD)
+    id=$(@FREEBSD_ID@)
+    if [ -n "$id" ]; then source=kern.boot_id; fi ;;
  Darwin|*BSD)
     id=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr 'A-F' 'a-f')
     if [ -n "$id" ]; then source=kern.bootsessionuuid
@@ -93,6 +96,7 @@ fn probe(
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, Error> {
     let mut out = Recorder::new(4096);
+    let probe = PROBE.replace("@FREEBSD_ID@", crate::transport::boot::FREEBSD_ID);
     let mut err = crate::transport::boot::Handshake {
         stderr: Recorder::new(65536),
         expected: pin,
@@ -103,11 +107,11 @@ fn probe(
                 target: host,
                 // SSH readiness requires the identity command through the login
                 // shell. Shell and helper readiness also exercise sh on stdin.
-                remote_command: if login_shell { PROBE } else { "sh -s" },
+                remote_command: if login_shell { &probe } else { "sh -s" },
                 stdin: if login_shell {
                     StdinSource::Closed
                 } else {
-                    StdinSource::Payload(PROBE.as_bytes())
+                    StdinSource::Payload(probe.as_bytes())
                 },
                 fresh: true,
                 timeout: Some(budget.min(Duration::from_secs(10))),
@@ -145,7 +149,7 @@ fn probe(
     }
     let known = valid(id)
         && match *source {
-            "procfs" | "kern.bootsessionuuid" => !id.starts_with("time-"),
+            "procfs" | "kern.bootsessionuuid" | "kern.boot_id" => !id.starts_with("time-"),
             "kern.boottime" => id.starts_with("time-"),
             _ => false,
         };

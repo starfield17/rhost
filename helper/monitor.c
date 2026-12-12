@@ -1,8 +1,5 @@
-#define _DEFAULT_SOURCE
-#define _DARWIN_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
-#include <sys/resource.h>
 #include "state.h"
+#include <sys/resource.h>
 #include "lazy.h"
 #include <stdio.h>
 #include <errno.h>

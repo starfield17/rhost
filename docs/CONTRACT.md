@@ -210,6 +210,24 @@ See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files refer
 | DEVICE-002 | Matrix validates the host set, policy, tree metadata and common hash before Run submission. Results follow input host order. Local observation timeout and cancellation leave recoverable Runs active. Per-host failure gives exit 255. | `run.matrix`, `data.hosts`, `data.failed`, `error.code` | [live matrix](../tests/live/device.rs:matrix_pins_a_tree_and_reports_per_host_results); [multi-host drift](../tests/acceptance/device.rs:named_matrix_hash_drift_on_a_later_host_refuses_before_launch) |
 | DEVICE-003 | Pull resolves exactly one tree or Run anchor, confines the source to it, checks local policy, and guards destructive local destinations. | `device.pull`, `data.source_kind`, `data.remote_root` | [live pull](../tests/live/device_pull.rs:pull_from_tree_dry_run_and_run_anchor) |
 
+## FreeBSD remote capabilities
+
+The [platform matrix](../README.md#freebsd-remote-support) describes the
+verified amd64 scope. SSH-005 and HELPER-002 use the same 16 random
+bytes from `kern.boot_id`, formatted in byte order as lowercase UUID text.
+The v9 observe and wait results admit `kern.boot_id` as a source.
+Missing, malformed or all-zero evidence yields `unknown` on observation
+and `CONTEXT_UNAVAILABLE` on guarded operations. Clock corrections can move
+`kern.boottime`, so FreeBSD never uses it to confirm a transition.
+See the [binary probe cases](../tests/acceptance/boot.rs:freebsd_uses_random_kernel_bytes_or_unknown).
+
+Native file operations and PGID Runs retain their usual evidence requirements.
+RUN-008 requests for cgroups and requests for ephemeral or lazy workspaces
+return `UNSUPPORTED` before exec. RUN-010 permits terminal leader usage with
+unavailable controller counters left null. Live autopsy returns
+`UNSUPPORTED_REMOTE_OS`. Missing tmux prevents session creation and listing
+with `REMOTE_DEPENDENCY_MISSING` and leaves the brief session list empty.
+
 ## Cross-boot and process observations
 
 | ID | Required behavior | JSON path | Executable evidence |
