@@ -1436,5 +1436,85 @@
       },
       "error": null
     }
+  },
+  {
+    "name": "run.start",
+    "result": {
+      "schema_version": 9,
+      "operation": "run.start",
+      "host": "gpu",
+      "ok": true,
+      "data": {
+        "run": {
+          "generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "run_id": "2000000000-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "exited",
+          "containment": "pgid",
+          "containment_populated": null,
+          "completion": {
+            "exit_code": 0
+          }
+        },
+        "stdout": {
+          "from": 0,
+          "next": 0,
+          "observed_bytes": 0,
+          "content_base64": "",
+          "open": false,
+          "incomplete": false
+        },
+        "stderr": {
+          "from": 0,
+          "next": 0,
+          "observed_bytes": 0,
+          "content_base64": "",
+          "open": false,
+          "incomplete": false
+        },
+        "stale": false,
+        "receipt": {
+          "ephemeral_id": "2000000000-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "exit_code": 0,
+          "truncated": false,
+          "incomplete": false,
+          "changes": [
+            {
+              "path": "example",
+              "operation": "delete",
+              "byte_delta": -4
+            }
+          ]
+        }
+      },
+      "error": null
+    }
+  },
+  {
+    "name": "run.apply",
+    "result": {
+      "schema_version": 9,
+      "operation": "run.apply",
+      "host": "gpu",
+      "ok": true,
+      "data": {
+        "run_id": "2000000000-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "decision": "applied"
+      },
+      "error": null
+    }
+  },
+  {
+    "name": "run.discard",
+    "result": {
+      "schema_version": 9,
+      "operation": "run.discard",
+      "host": "gpu",
+      "ok": true,
+      "data": {
+        "run_id": "2000000000-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "decision": "discarded"
+      },
+      "error": null
+    }
   }
 ]

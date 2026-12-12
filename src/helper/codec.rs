@@ -83,6 +83,9 @@ impl<'a> Reader<'a> {
             _ => Err(protocol("invalid boolean")),
         }
     }
+    pub fn finished(&self) -> bool {
+        self.bytes.is_empty()
+    }
     pub fn done(self) -> Result<(), Error> {
         if self.bytes.is_empty() {
             Ok(())
@@ -122,6 +125,8 @@ pub(crate) fn result(body: &[u8]) -> Result<Vec<u8>, Error> {
                 "NAMESPACE_MISMATCH" => "NAMESPACE_MISMATCH",
                 "REQUEST_EXPIRED" => "REQUEST_EXPIRED",
                 "IDEMPOTENCY_CONFLICT" => "IDEMPOTENCY_CONFLICT",
+                "FILE_CONFLICT" => "FILE_CONFLICT",
+                "UNSUPPORTED" => "UNSUPPORTED",
                 "UNSUPPORTED_REMOTE_OS" => "UNSUPPORTED_REMOTE_OS",
                 "RUN_NOT_FOUND" => "RUN_NOT_FOUND",
                 "CONTAINMENT_UNAVAILABLE" => "CONTAINMENT_UNAVAILABLE",
@@ -140,7 +145,9 @@ pub(crate) fn result(body: &[u8]) -> Result<Vec<u8>, Error> {
                 message,
                 retryable,
                 mutation: None,
-                recovery: if refusal == 2 || code == "CONTAINMENT_UNAVAILABLE" {
+                recovery: if refusal == 2
+                    || matches!(code, "CONTAINMENT_UNAVAILABLE" | "UNSUPPORTED")
+                {
                     crate::domain::Recovery::not_dispatched()
                 } else {
                     crate::domain::Recovery::inspect(

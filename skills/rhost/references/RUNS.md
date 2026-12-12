@@ -138,3 +138,59 @@ rhost run prune gpu --generation '<generation>' --json
 `rhost run autopsy gpu "$run_id" --json` samples Linux process membership, parent IDs, resident memory, wait channels and pipe or socket descriptors. Match `data.live.links[].peer_pids` against `data.live.processes[].pid`. TCP addresses use kernel hexadecimal notation. Open descriptors identify possible peers. The snapshot cannot prove a particular blocking syscall. It covers at most 128 processes and 512 descriptors. Check `partial` for limits or inaccessible entries. PGID sampling excludes descendants that left the group.
 
 After leader exit, `live` is null. `data.run.resources.rusage` records CPU microseconds and peak RSS in KiB. Delegated cgroup Runs also report available `memory_peak_bytes`, `memory_events.oom_kill`, `memory_events.high` and `cpu_stat` at leader exit. Unavailable counters are null. A signal alone cannot establish an OOM kill.
+
+## Waited local egress
+
+```bash
+rhost run start gpu --wait 30s --egress-via-local --egress-allow example.org:443 --command 'curl -fsS https://example.org/' --json
+```
+
+Use a trusted remote host. Other users on that host can reach the temporary
+loopback listener. The local client accepts one explicitly authorized DNS name
+or IPv4 address and TCP port. HTTP absolute requests and CONNECT use this
+destination. HTTP connections request close after a response. The client sets
+no upstream credentials. The child receives HTTP_PROXY, HTTPS_PROXY, ALL_PROXY
+and their lowercase variants. Tools that ignore these variables or honor
+NO_PROXY may still connect directly.
+
+The proxy requires a positive start wait (up to five minutes). It closes on
+leader exit, wait expiry, cancellation or client disconnect. The ordinary
+remote Run can outlive observation. Polling or retrying cannot restore its proxy.
+MCP and request clients use `egress_via_local`, `egress_allow` and `wait_ms`.
+
+## Ephemeral Runs
+
+```bash
+rhost run start gpu --cwd '~/work/project' --ephemeral --wait 30s --command 'make generate' --json
+rhost run poll gpu '<run-id>' --json
+# Review data.receipt, then choose one
+rhost run discard gpu '<run-id>' --json
+rhost run apply gpu '<run-id>' --json
+```
+
+With either scoped option, `rhost run gpu` is shorthand for `rhost run start gpu`.
+
+Use an explicit project directory outside helper state. Linux must permit
+unprivileged user and mount namespaces and a private overlayfs mount.
+A failed probe returns `UNSUPPORTED` before exec. The overlay covers the
+resolved cwd only. Commands retain account access elsewhere and can use the
+network. Use trusted programs and avoid background writers.
+
+An exited start or poll includes a Blast-Radius Receipt in `data.receipt`.
+Its `ephemeral_id` equals the Run ID. Inspect `exit_code` (null for a signal),
+`changes` with relative paths, operations and signed byte deltas, `truncated`
+and `incomplete`. Directory changes count as zero payload bytes. The receipt
+records content and mode differences at leader exit, up to 256 entries.
+Incomplete stages can only be discarded. The receipt remains historical
+after a decision. Decide before expired Run state is pruned.
+
+Use a small project on the same filesystem as the private Run state for
+atomic apply. The snapshot supports up to 4096 entries including the root,
+48 nested levels and 64 MiB of regular files. Use account-owned files and
+directories with the primary group, UTF-8 names, ordinary permissions and
+no extended attributes, symlinks, hard-linked files or special files.
+Apply verifies both the staged tree and the original tree before exchanging
+directory names atomically. Drift returns `FILE_CONFLICT`. Quiesce writers
+during apply because the final check and exchange are distinct system calls.
+Existing open descriptors still refer to old inodes. MCP actions `apply` and
+`discard` take `run_id`, as do requests `run.apply` and `run.discard`.

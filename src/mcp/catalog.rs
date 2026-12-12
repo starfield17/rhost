@@ -55,7 +55,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_run",
-            "Start or inspect a recoverable detached Run. action selects start|matrix|wait|watch|autopsy|read|search|signal|list; start accepts program, cwd or tree, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs. Matrix launches from the same pinned tree across hosts.",
+            "Start or inspect a recoverable detached Run. action selects start|matrix|wait|watch|autopsy|apply|discard|read|search|signal|list; start accepts ephemeral, egress_via_local with egress_allow and positive wait_ms, program, cwd or tree, environment, stdin_base64, wait_ms, deadline_ms, containment, ttl_s and idempotency_tag. wait/watch observe, read/search page retained output, signal sends INT/TERM/KILL, and list enumerates retained Runs. Matrix launches from the same pinned tree across hosts.",
             run(),
             annotations(false, true, false, true),
             &[
@@ -66,7 +66,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
                 "run.read",
                 "run.search",
                 "run.signal",
-                "run.autopsy",
+                "run.autopsy","run.apply","run.discard",
                 "run.list",
             ],
             with_output_schema,

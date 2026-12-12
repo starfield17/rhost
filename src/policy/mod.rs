@@ -115,6 +115,8 @@ impl Rule {
                     | "run.matrix"
                     | "device.push"
                     | "run.signal"
+                    | "run.apply"
+                    | "run.discard"
                     | "run.prune"
                     | "fs.write"
                     | "fs.patch"

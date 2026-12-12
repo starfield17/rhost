@@ -131,7 +131,7 @@ pub(super) fn run() -> Value {
                 "action",
                 choice(&[
                     "start", "matrix", "wait", "watch", "read", "search", "autopsy", "signal",
-                    "list",
+                    "apply", "discard", "list",
                 ]),
             ),
             ("generation", json!({"type":"string","pattern":GENERATION})),
@@ -143,6 +143,9 @@ pub(super) fn run() -> Value {
             ("stdin_base64", json!({"type":"string"})),
             ("wait_ms", int(0, 300_000)),
             ("deadline_ms", int(1, 604_800_000)),
+            ("ephemeral", boolean()),
+            ("egress_via_local", boolean()),
+            ("egress_allow", nonempty()),
             ("containment", choice(&["pgid", "cgroup"])),
             (
                 "idempotency_tag",
@@ -175,7 +178,12 @@ pub(super) fn run() -> Value {
         ],
         &["action"],
     );
-    schema["allOf"] = json!([{"if":{"properties":{"action":{"const":"autopsy"}}},"then":{"required":["run_id"]}}]);
+    schema["allOf"] = json!([
+        {"if":{"properties":{"action":{"enum":["autopsy","apply","discard"]}}},"then":{"required":["run_id"]}},
+        {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
+        {"if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},"then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},"else":{"properties":{"egress_allow":false}}},
+        {"if":{"required":["ephemeral"],"properties":{"ephemeral":{"const":true}}},"then":{"required":["cwd"]}}
+    ]);
     schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});
     schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"timeout_ms":int(0,300000)}});
     schema["else"] = json!({"required":["host"],"properties":{"hosts":false,"wait":false},

@@ -20,7 +20,7 @@ validators and fixtures from Git history or release tags. When reviewing a
 same-generation change, use the published tag for the compatibility comparison.
 All DTO cases and result fixtures must pass the active validator. Every request
 operation must have a corresponding result operation, and every result operation
-must have a DTO case or fixture. Schema 9 adds cross-boot observation and waiting, guarded terminal interaction, Run autopsy and terminal resource evidence.
+must have a DTO case or fixture. Schema 9 adds cross-boot observation and waiting, guarded terminal interaction, Run autopsy, terminal resource evidence, waited local egress and ephemeral Run receipts with apply and discard.
 Wire schema retention does not change durable Run or changeset compatibility.
 
 The active schema may still be clarified or widened when that condition holds;

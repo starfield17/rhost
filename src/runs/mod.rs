@@ -99,20 +99,31 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
         .with_cancellation(cancelled)
         .with_boot_guard(boot_guard);
     let mut binding = crate::helper::Reader::new(&prepared.body.0);
-    let expected_generation = if matches!(prepared.kind, 2..=6 | 20) {
+    let expected_generation = if matches!(prepared.kind, 2..=6 | 20..=22) {
         Some(binding.text()?)
     } else {
         None
     };
-    let expected_key = if matches!(prepared.kind, 2 | 3 | 5 | 20) {
+    let expected_key = if matches!(prepared.kind, 2 | 3 | 5 | 20..=22) {
         Some(binding.text()?)
     } else {
         None
     };
+    if prepared.kind == 21 {
+        let bytes = helper.call(19, crate::helper::Writer(prepared.body.0.clone()), 0)?;
+        let mut reader = crate::helper::Reader::new(&bytes);
+        let path = reader.text()?;
+        reader.done()?;
+        crate::policy::for_host(host)?.check_path(&path)?;
+    }
     // Keep the RH01 default start path and its historical key fingerprint.
-    let mux = !matches!(prepared.kind, 7 | 8 | 20)
-        && (prepared.kind != 2 || prepared.cgroup || pool.is_some());
-    let reply = if mux {
+    let mux = !matches!(prepared.kind, 7 | 8 | 20..=22)
+        && (prepared.kind != 2 || prepared.extended || pool.is_some());
+    let reply = if let Some(destination) = prepared.destination {
+        helper
+            .egress(prepared.body, prepared.wait_ms, destination)
+            .map(|bytes| (Value::Null, bytes))
+    } else if mux {
         helper
             .mux(
                 pool,

@@ -11,7 +11,7 @@
 static int known(const char *name,int kind){
     if(!strncmp(name,".write-",7) && rh_generation(name+7))return 1;
     if(!strcmp(name,"owner.lock"))return 1;
-    if(kind==0){const char *names[]={"request","fingerprint","cwd","stdin","stdout","stderr","status","control.sock"};for(size_t i=0;i<sizeof names/sizeof names[0];i++)if(!strcmp(name,names[i]))return 1;}
+    if(kind==0){const char *names[]={"request","fingerprint","cwd","stdin","stdout","stderr","status","control.sock","baseline","receipt","seal","decision","exchange"};for(size_t i=0;i<sizeof names/sizeof names[0];i++)if(!strcmp(name,names[i]))return 1;}
     else if(kind==1){
         if(!strcmp(name,"manifest.json") || !strcmp(name,"request.json"))return 1;
         const char *number=!strncmp(name,"before-",7)?name+7:!strncmp(name,"after-",6)?name+6:NULL;
@@ -28,6 +28,7 @@ int rg_remove(rh_state *s,int kind,const char *id,int directory,f_error *e){
     for(unsigned i=0;i<3;i++)if(fstatat(base,names[i],&observed,AT_SYMLINK_NOFOLLOW)==0 && observed.st_dev==held.st_dev && observed.st_ino==held.st_ino){current=names[i];break;}
     if(!current){close(base);return f_fail(e,"FILE_CONFLICT","record identity changed"),0;}
     int copy=dup(directory);DIR *dir=copy<0?NULL:fdopendir(copy);if(!dir){if(copy>=0)close(copy);close(base);return f_fail(e,"STATE_UNAVAILABLE","cannot enumerate record bytes"),0;}
+    if(kind==0 && faccessat(directory,"baseline",F_OK,0)==0 && !rh_overlay_clear(directory)){closedir(dir);close(base);return f_fail(e,"STATE_UNAVAILABLE","cannot clear ephemeral state"),0;}
     char *files[1024];size_t count=0;struct dirent *p;int ok=1;
     while((errno=0,p=readdir(dir))){
         if(!strcmp(p->d_name,".") || !strcmp(p->d_name,".."))continue;

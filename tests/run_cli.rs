@@ -409,3 +409,87 @@ fn autopsy_links_live_pipe_ends_and_retains_terminal_usage() {
     assert_eq!(terminal["data"]["run"], done["run"]);
     assert!(terminal["data"]["live"].is_null());
 }
+
+#[test]
+fn ephemeral_never_falls_back_and_detects_drift() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let cwd = f.root.join("project");
+    std::fs::create_dir(&cwd)?;
+    std::fs::write(cwd.join("old"), "abc")?;
+    std::fs::write(cwd.join("gone"), "x")?;
+    let mut params = launch(
+        &f,
+        &g,
+        expiry,
+        "printf new > added; printf longer > old; rm gone",
+    );
+    params["cwd"] = json!(cwd);
+    params["ephemeral"] = true.into();
+    let result = f.request(&message("run.start", params.clone()));
+    assert!(!cwd.join("added").exists());
+    assert_eq!(std::fs::read(cwd.join("old"))?, b"abc");
+    assert_eq!(std::fs::read(cwd.join("gone"))?, b"x");
+    if result["ok"] == false {
+        assert_eq!(result["error"]["code"], "UNSUPPORTED", "{result}");
+        return Ok(());
+    }
+    let key = &params["key"];
+    let receipt = &finished(&f, &g, key)["receipt"];
+    assert_eq!(receipt["ephemeral_id"], *key);
+    assert_eq!(
+        receipt["changes"],
+        json!([
+            {"operation":"add","path":"added","byte_delta":3},
+            {"operation":"delete","path":"gone","byte_delta":-1},
+            {"operation":"modify","path":"old","byte_delta":3}
+        ])
+    );
+    let target = json!({"generation":g,"run_id":key});
+    std::fs::write(cwd.join("old"), "xyz")?;
+    let conflict = f.request(&message("run.apply", target.clone()));
+    assert_eq!(conflict["error"]["code"], "FILE_CONFLICT", "{conflict}");
+    assert_eq!(std::fs::read(cwd.join("old"))?, b"xyz");
+    assert!(!cwd.join("added").exists());
+    assert_eq!(
+        f.request(&message("run.discard", target))["data"]["decision"],
+        "discarded"
+    );
+    Ok(())
+}
+
+#[test]
+fn egress_is_scoped_to_the_start_channel() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let mut params = launch(
+        &f,
+        &g,
+        expiry,
+        r#"test "$HTTP_PROXY" = "$http_proxy" && test "$HTTPS_PROXY" = "$https_proxy" && test "$ALL_PROXY" = "$all_proxy" && printf %s "$HTTP_PROXY""#,
+    );
+    params["egress_via_local"] = true.into();
+    params["egress_allow"] = "example.org:80".into();
+    let started = f.request(&message("run.start", params.clone()));
+    assert_eq!(
+        started["data"]["run"]["completion"]["exit_code"], 0,
+        "{started}"
+    );
+    let url = started["data"]["stdout"]["content"]
+        .as_str()
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    let endpoint = url
+        .strip_prefix("http://")
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    let addr = endpoint
+        .parse::<std::net::SocketAddr>()
+        .map_err(|_| std::io::ErrorKind::InvalidData)?;
+    assert!(addr.ip().is_loopback());
+    assert!(std::net::TcpStream::connect(addr).is_err());
+    params["egress_allow"] = "example.org:81".into();
+    assert_eq!(
+        f.request(&message("run.start", params))["error"]["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
+    Ok(())
+}

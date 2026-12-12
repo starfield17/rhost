@@ -40,11 +40,16 @@ int rh_runs(uint32_t kind,rh_reader *request);
 typedef struct {
     char *generation,*key,*cwd,**argv,**env;
     size_t argc,envc,input_size;
-    unsigned inherit,login,cgroup;
+    unsigned inherit,login,cgroup,ephemeral,port;
     unsigned char *input;
     uint64_t expiry,deadline;
     uint32_t wait;
 } rh_start;
+int rh_overlay_enter(void);
+int rh_overlay(int directory,const char *cwd);
+int rh_receipt(int directory,const char *cwd);
+int rh_overlay_clear(int directory);
+int rh_decide(uint32_t kind,int dir,const char *key);
 int rh_parse_start(rh_reader *r,rh_start *q);
 void rh_start_free(rh_start *q);
 void rh_monitor(int directory,int lock,rh_start *q,rh_cgroup *group,int startup);

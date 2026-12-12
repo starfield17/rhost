@@ -166,3 +166,36 @@ PGID, command name, state byte, wait channel and RSS (u64 KiB, all bits set
 if missing). Each descriptor carries PID, FD, socket boolean, access mode byte,
 inode u64, TCP local, remote and state text, and counted peer indices. Matching
 is confined to complementary pipe ends and reversed TCP tuples within the Run.
+
+## Scoped Run extensions
+
+RH02 start can append a nonzero u8 bit mask after deadline. Bits 0, 1 and
+2 select cgroup, ephemeral cwd and local egress. Egress adds the 32 raw
+SHA-256 bytes of the authorized destination and a u32 listener port.
+The launch fingerprint excludes wait and temporary port. Existing default
+and cgroup-only bytes remain unchanged.
+
+A dedicated RH02 session sends empty kind 23 before egress start. Success
+returns a u32 loopback port. The tunnel worker assigns high-bit stream IDs
+to accepts, sends empty kind 16 replies and reuses kind 17 data and kind 18
+half/full closes. Only an opted-in local channel handles these streams.
+The start wait owns the channel. Dropping it ends forwarding without
+altering the durable monitor's cancellation semantics.
+
+An exited ephemeral start or poll appends truncated and incomplete booleans,
+then a u32 count and up to 256 rows of path text, operation u8 (1 add,
+2 modify, 3 delete), previous and new payload sizes u64. Rust binds the
+receipt to the observation and derives signed deltas and completion.
+
+RH01 kinds 21 and 22 take generation and Run ID text for apply and discard.
+Success echoes the Run ID. The owner lock serializes decisions with monitor
+completion and pruning. The monitor scans the upper layer, compares the
+merged view with the pre-exec snapshot and seals a private copy. Ordinary
+file changesets replace individual files. Here deletions and replacements
+publish together via Linux RENAME_EXCHANGE after whole-tree drift checks.
+The snapshot limits and single-filesystem requirement are documented in
+[ephemeral Runs](../../skills/rhost/references/RUNS.md#ephemeral-runs).
+
+The helper records the two directory identities before exchange. If an
+apply is interrupted before the final decision marker, retrying apply can
+recognize the exchanged pair. A conflicting discard is refused.

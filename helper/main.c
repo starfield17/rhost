@@ -142,7 +142,7 @@ int main(int argc,char **argv) {
         return refuse(kind, "PROTOCOL_ERROR", "request exceeds frame limit");
     if (kind == 0 || (kind & UINT32_C(0x80000000)) != 0)
         return refuse(kind, "PROTOCOL_ERROR", "invalid request kind");
-    if (kind > 10 && kind != 19 && kind != 20)
+    if (kind > 10 && kind != 19 && kind != 20 && kind != 21 && kind != 22)
         return refuse(kind, "PROTOCOL_ERROR", "unknown request kind");
     if (size != 0) {
         body = malloc((size_t)size);

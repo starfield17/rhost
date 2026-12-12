@@ -53,6 +53,12 @@ struct Start {
     key: String,
     expires_unix: u64,
     cwd: String,
+    #[serde(default)]
+    ephemeral: bool,
+    #[serde(default)]
+    egress_via_local: bool,
+    #[serde(default)]
+    egress_allow: String,
     program: Program,
     environment: Environment,
     #[serde(default)]
@@ -93,7 +99,8 @@ pub struct Prepared {
     pub kind: u32,
     pub body: Writer,
     pub wait_ms: u32,
-    pub cgroup: bool,
+    pub extended: bool,
+    pub destination: Option<String>,
 }
 fn invalid(message: &str) -> Error {
     Error::new("CONFIG_INVALID", message).with_recovery(crate::domain::Recovery::invalid())
@@ -134,7 +141,8 @@ pub fn key(value: &str) -> Result<u64, Error> {
 pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Error> {
     let mut body = Writer::default();
     let mut wait_ms = 0;
-    let mut cgroup = false;
+    let mut extended = false;
+    let mut destination = None;
     let (kind, _operation) = match operation {
         "metadata" => {
             let _: Empty = parse(params)?;
@@ -188,6 +196,14 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             }
             body.int(p.environment.values.len() as u32);
             for (name, value) in p.environment.values {
+                if p.egress_via_local
+                    && matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "http_proxy" | "https_proxy" | "all_proxy"
+                    )
+                {
+                    return Err(invalid("proxy variables are managed by egress_via_local"));
+                }
                 if !crate::shell::is_valid_env_key(&name) {
                     return Err(invalid("invalid environment name"));
                 }
@@ -202,26 +218,53 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             body.bytes(&input)?;
             body.int(p.wait_ms);
             body.long(p.deadline_ms.unwrap_or(0));
-            cgroup = matches!(p.containment, Containment::Cgroup);
-            if cgroup {
-                body.byte(1);
+            if p.ephemeral && (p.cwd == "~" || p.cwd == "/") {
+                return Err(invalid("ephemeral requires an explicit project cwd"));
+            }
+            if p.egress_via_local {
+                if p.wait_ms == 0 || !crate::helper::mux::destination_valid(&p.egress_allow) {
+                    return Err(invalid(
+                        "egress requires positive wait_ms and egress_allow host:port",
+                    ));
+                }
+                destination = Some(p.egress_allow);
+            } else if !p.egress_allow.is_empty() {
+                return Err(invalid("egress_allow requires egress_via_local"));
+            }
+            let flags = u8::from(matches!(p.containment, Containment::Cgroup))
+                | (u8::from(p.ephemeral) << 1)
+                | (u8::from(p.egress_via_local) << 2);
+            extended = flags != 0;
+            if extended {
+                body.byte(flags);
+            }
+            if let Some(target) = &destination {
+                use sha2::{Digest, Sha256};
+                body.0.extend(Sha256::digest(target.as_bytes()));
             }
             wait_ms = p.wait_ms;
             (2, "run.start")
         }
-        "run.autopsy" => {
+        "run.autopsy" | "run.apply" | "run.discard" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
-            struct Autopsy {
+            struct RunTarget {
                 generation: String,
                 run_id: String,
             }
-            let p: Autopsy = parse(params)?;
+            let p: RunTarget = parse(params)?;
             generation(&p.generation)?;
             key(&p.run_id)?;
             body.text(&p.generation)?;
             body.text(&p.run_id)?;
-            (20, "run.autopsy")
+            (
+                match operation {
+                    "run.apply" => 21,
+                    "run.discard" => 22,
+                    _ => 20,
+                },
+                operation,
+            )
         }
         "run.poll" => {
             let p: Poll = parse(params)?;
@@ -265,7 +308,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         }
         _ => return Err(Error::new("USAGE_ERROR", "unknown structured operation")),
     };
-    if body.0.len() > crate::helper::codec::LIMIT {
+    if body.0.len() + if destination.is_some() { 4 } else { 0 } > crate::helper::codec::LIMIT {
         return Err(invalid("encoded request exceeds 8 MiB"));
     }
     Ok(Prepared {
@@ -273,6 +316,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         kind,
         body,
         wait_ms,
-        cgroup,
+        extended,
+        destination,
     })
 }

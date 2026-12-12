@@ -81,7 +81,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     let operations = schema["properties"]["operation"]["enum"]
         .as_array()
         .ok_or("schema has no operation enum")?;
-    assert_eq!(operations.len(), 61);
+    assert_eq!(operations.len(), 63);
     let request: Value = serde_json::from_str(include_str!("../schemas/request-v9.schema.json"))?;
     for (document, filename) in [
         (&request, "request-v9.schema.json"),
@@ -95,7 +95,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     let requests = request["properties"]["operation"]["enum"]
         .as_array()
         .ok_or("missing request operations")?;
-    assert_eq!(requests.len(), 47);
+    assert_eq!(requests.len(), 49);
     for op in requests {
         assert!(operations.contains(op), "missing result operation for {op}");
     }

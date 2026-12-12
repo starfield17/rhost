@@ -77,7 +77,9 @@
         "run.matrix",
         "connection.observe",
         "connection.wait",
-        "run.autopsy"
+        "run.autopsy",
+        "run.apply",
+        "run.discard"
       ]
     },
     "ok": {
@@ -664,7 +666,8 @@
                 "UNSUPPORTED_MEDIA",
                 "TREE_NOT_FOUND",
                 "TREE_MISMATCH",
-                "SESSION_CONFLICT"
+                "SESSION_CONFLICT",
+                "UNSUPPORTED"
               ]
             },
             "message": {
@@ -2521,7 +2524,9 @@
             "host.brief",
             "connection.observe",
             "connection.wait",
-            "run.autopsy"
+            "run.autopsy",
+            "run.apply",
+            "run.discard"
           ]
         },
         "ok": {
@@ -3964,6 +3969,96 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "run.apply"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "run_id",
+                    "decision"
+                  ],
+                  "properties": {
+                    "run_id": {
+                      "$ref": "#/$defs/native/$defs/key"
+                    },
+                    "decision": {
+                      "const": "applied"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "run.discard"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "run_id",
+                    "decision"
+                  ],
+                  "properties": {
+                    "run_id": {
+                      "$ref": "#/$defs/native/$defs/key"
+                    },
+                    "decision": {
+                      "const": "discarded"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
         }
       ],
       "$defs": {
@@ -4038,7 +4133,8 @@
                 "PRECONDITION_REQUIRED",
                 "UNSUPPORTED_MEDIA",
                 "TREE_NOT_FOUND",
-                "TREE_MISMATCH"
+                "TREE_MISMATCH",
+                "UNSUPPORTED"
               ]
             },
             "message": {
@@ -4336,6 +4432,98 @@
             },
             "stale": {
               "const": false
+            },
+            "receipt": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ephemeral_id",
+                "exit_code",
+                "truncated",
+                "incomplete",
+                "changes"
+              ],
+              "properties": {
+                "ephemeral_id": {
+                  "$ref": "#/$defs/native/$defs/key"
+                },
+                "exit_code": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "incomplete": {
+                  "type": "boolean"
+                },
+                "changes": {
+                  "type": "array",
+                  "maxItems": 256,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "path",
+                      "operation",
+                      "byte_delta"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4095
+                      },
+                      "operation": {
+                        "enum": [
+                          "add",
+                          "modify",
+                          "delete"
+                        ]
+                      },
+                      "byte_delta": {
+                        "type": "integer",
+                        "minimum": -67108864,
+                        "maximum": 67108864
+                      }
+                    }
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "truncated": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "incomplete": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "if": {
+            "required": [
+              "receipt"
+            ]
+          },
+          "then": {
+            "properties": {
+              "run": {
+                "properties": {
+                  "status": {
+                    "const": "exited"
+                  }
+                }
+              }
             }
           }
         },
@@ -4531,7 +4719,8 @@
                         "PRECONDITION_REQUIRED",
                         "UNSUPPORTED_MEDIA",
                         "TREE_NOT_FOUND",
-                        "TREE_MISMATCH"
+                        "TREE_MISMATCH",
+                        "UNSUPPORTED"
                       ]
                     },
                     "message": {
@@ -4720,7 +4909,8 @@
                       "PRECONDITION_REQUIRED",
                       "UNSUPPORTED_MEDIA",
                       "TREE_NOT_FOUND",
-                      "TREE_MISMATCH"
+                      "TREE_MISMATCH",
+                      "UNSUPPORTED"
                     ]
                   }
                 }
@@ -4891,7 +5081,8 @@
                               "PRECONDITION_REQUIRED",
                               "UNSUPPORTED_MEDIA",
                               "TREE_NOT_FOUND",
-                              "TREE_MISMATCH"
+                              "TREE_MISMATCH",
+                              "UNSUPPORTED"
                             ]
                           },
                           "message": {
@@ -5334,7 +5525,8 @@
                       "PRECONDITION_REQUIRED",
                       "UNSUPPORTED_MEDIA",
                       "TREE_NOT_FOUND",
-                      "TREE_MISMATCH"
+                      "TREE_MISMATCH",
+                      "UNSUPPORTED"
                     ]
                   }
                 }

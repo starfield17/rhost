@@ -4,6 +4,16 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 pub static FLAGS: &[FlagSpec] = &[
     JSON,
+    FlagSpec::long("ephemeral", "stage cwd changes in a private Linux overlay"),
+    FlagSpec::long(
+        "egress-via-local",
+        "requires --egress-allow and positive --wait, ends on exit, disconnect or wait expiry",
+    ),
+    FlagSpec::value(
+        "egress-allow",
+        true,
+        "authorized proxy destination host:port",
+    ),
     FlagSpec::value("at", true, "Use a pushed tree as the working directory"),
     FlagSpec::value("hosts", true, "Comma-separated matrix hosts"),
     FlagSpec::value(
@@ -90,6 +100,9 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "max-bytes",
         ],
         ("run", Some("start")) => &[
+            "ephemeral",
+            "egress-via-local",
+            "egress-allow",
             "at",
             "subdir",
             "json",
@@ -160,7 +173,7 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "context-lines",
             "max-matches",
         ],
-        ("run", Some("autopsy")) => &["json", "generation", "if-boot-id"],
+        ("run", Some("autopsy" | "apply" | "discard")) => &["json", "generation", "if-boot-id"],
         ("run", Some("signal")) => &["json", "generation", "sig", "if-boot-id"],
         ("run", Some("list")) => &["json", "generation", "if-boot-id", "limit", "cursor"],
         ("run", Some("prune")) => &["json", "generation", "if-boot-id"],
@@ -172,7 +185,7 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
         "request" => "rhost request --from <file|->\n".to_owned(),
         "helper" => "rhost helper <prepare|status> <host>\n".to_owned(),
         _ if leaf == Some("matrix") => "rhost run [matrix] --at <tree> --hosts <host,...> (--command <script> | --argv-json <argv>) [flags]\n".to_owned(),
-        _ => "rhost run <start|matrix|poll|autopsy|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
+        _ => "rhost run <start|matrix|poll|apply|discard|autopsy|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
             .to_owned(),
     };
     let allowed = allowed(group, leaf);
@@ -196,7 +209,15 @@ pub(crate) fn milliseconds(raw: Option<&str>) -> Result<u64, String> {
     }
 }
 pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
-    let parsed = crate::cli::parse(argv, FLAGS);
+    let mut parsed = crate::cli::parse(argv, FLAGS);
+    if group == "run"
+        && let Ok(p) = &mut parsed
+        && p.operands.len() == 1
+        && (p.bool_flag("ephemeral") || p.bool_flag("egress-via-local"))
+        && allowed("run", p.operand(0)).is_empty()
+    {
+        p.operands.insert(0, "start".to_owned());
+    }
     let help = parsed.as_ref().is_ok_and(|p| p.bool_flag("help"));
     let matrix = group == "run"
         && parsed.as_ref().is_ok_and(|p| {
@@ -279,6 +300,15 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                     if let Some(subdir) = p.value("subdir") {
                         params["subdir"] = subdir.into();
                     }
+                    if p.bool_flag("ephemeral") {
+                        params["ephemeral"] = true.into();
+                    }
+                    if p.bool_flag("egress-via-local") {
+                        params["egress_via_local"] = true.into();
+                    }
+                    if let Some(v) = p.value("egress-allow") {
+                        params["egress_allow"] = v.into();
+                    }
                     params["program"] = program;
                     params["environment"] = environment;
                     params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
@@ -342,9 +372,9 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                         }
                     }
                 }
-                "poll" | "signal" | "autopsy" => {
+                "poll" | "signal" | "autopsy" | "apply" | "discard" => {
                     if p.operands.len() != 3 {
-                        return Err("run poll/signal/autopsy requires host and run_id".into());
+                        return Err("run operation requires host and run_id".into());
                     }
                     params["run_id"] = json!(p.operand(2));
                     if leaf == "signal" {

@@ -104,6 +104,9 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                     "program",
                     "environment",
                     "stdin_base64",
+                    "ephemeral",
+                    "egress_via_local",
+                    "egress_allow",
                     "wait_ms",
                     "deadline_ms",
                     "containment",
@@ -173,6 +176,14 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                 ],
             );
             "run.search"
+        }
+        "apply" | "discard" => {
+            fields.take_into(&mut params, &["generation", "run_id"]);
+            if action == "apply" {
+                "run.apply"
+            } else {
+                "run.discard"
+            }
         }
         "autopsy" => {
             fields.take_into(&mut params, &["generation", "run_id"]);

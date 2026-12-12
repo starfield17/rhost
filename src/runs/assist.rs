@@ -99,6 +99,9 @@ impl Start {
             "environment",
             "deadline_ms",
             "containment",
+            "ephemeral",
+            "egress_via_local",
+            "egress_allow",
             "stdin_base64",
         ]
         .into_iter()
@@ -331,7 +334,7 @@ pub(super) fn execute(
             .as_ref()
             .is_err_and(|e| e.code == "NAMESPACE_MISMATCH")
     {
-        if matches!(op, "run.signal" | "run.prune") {
+        if matches!(op, "run.signal" | "run.prune" | "run.apply" | "run.discard") {
             let _ = refresh(target, op, false);
             return result;
         }

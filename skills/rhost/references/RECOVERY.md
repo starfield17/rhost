@@ -50,6 +50,7 @@ Note that private helper cache preparation may happen even when the requested ca
 - `SESSION_NOT_FOUND`: session does not exist (never recreated silently). Create a new one only if losing previous state is acceptable.
 - If `session create` fails after reaching the host, inspect `data.creation_status` (`not_created`, `unknown`, `created`) and `data.session_id`, then check `session list` before retrying. For `session exec`, check `data.execution.status`, `data.session_preserved`, and `data.output`; paginate `session read` via `--since <data.next>` while `data.more` is true.
 - `CONTAINMENT_UNAVAILABLE`: cgroup v2 containment failed pre-exec delegation checks. Review [Run containment](RUNS.md#run-containment).
+- `UNSUPPORTED` means the private overlay could not be prepared or its stage cannot be exchanged safely. Check [ephemeral Runs](RUNS.md#ephemeral-runs). Never retry by removing isolation.
 
 ## Files and tunnels
 

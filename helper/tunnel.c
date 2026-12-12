@@ -248,6 +248,20 @@ static void handle_frame(tun_conn conns[TUN_MAX], byte_buf *out, const rx_frame 
     }
 }
 
+static int listen_loopback(byte_buf *out,uint64_t id) {
+    struct sockaddr_in addr={0};socklen_t len=sizeof addr;
+    addr.sin_family=AF_INET;addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    int fd=socket(AF_INET,SOCK_STREAM,0);
+    if(fd<0 || !nonblock(fd) || bind(fd,(struct sockaddr *)&addr,len)<0 ||
+       getsockname(fd,(struct sockaddr *)&addr,&len)<0 || listen(fd,16)<0) {
+        if(fd>=0)close(fd);
+        return -1;
+    }
+    unsigned char body[5]={0};rh_put32(body+1,ntohs(addr.sin_port));
+    if(!queue_reply(out,id,RH_LISTEN,body,sizeof body)){close(fd);return -1;}
+    return fd;
+}
+
 int rh_tunnel_run(int in_fd, int out_fd) {
     signal(SIGPIPE, SIG_IGN);
     if (!nonblock(in_fd) || !nonblock(out_fd)) return 255;
@@ -259,13 +273,16 @@ int rh_tunnel_run(int in_fd, int out_fd) {
     rx_frame rx = {0};
     byte_buf out = {0};
     unsigned char buf[TUN_CHUNK];
-    int rc = 0;
+    int rc = 0,listener=-1;
+    uint64_t reverse=UINT64_C(1)<<63;
     for (;;) {
         if (rx.complete) {
-            handle_frame(conns, &out, &rx);
+            if(rh_u32(rx.header+12)==RH_LISTEN) {
+                if(listener>=0 || rx.size || (listener=listen_loopback(&out,rh_u64(rx.header+4)))<0){rc=255;break;}
+            }else handle_frame(conns, &out, &rx);
             reset_rx(&rx);
         }
-        struct pollfd fds[TUN_MAX + 2];
+        struct pollfd fds[TUN_MAX + 3];
         int map[TUN_MAX];
         nfds_t nfds = 0;
         int pause_rx = out.len - out.off > TUN_OUT_HIGH;
@@ -283,10 +300,19 @@ int rh_tunnel_run(int in_fd, int out_fd) {
             map[nfds - 2] = (int)i;
             fds[nfds++] = (struct pollfd){conns[i].fd, ev, 0};
         }
-        if (poll(fds, nfds, -1) < 0) {
+        fds[nfds]=(struct pollfd){pause_rx?-1:listener,POLLIN,0};
+        if (poll(fds, nfds+1, -1) < 0) {
             if (errno == EINTR) continue;
             rc = 255;
             break;
+        }
+        if(fds[nfds].revents&POLLIN) {
+            int fd=accept(listener,NULL,NULL);
+            if(fd>=0){
+                unsigned i=0;while(i<TUN_MAX && conns[i].id)i++;
+                if(i==TUN_MAX || !nonblock(fd) || !queue_reply(&out,reverse,RH_TCP_OPEN,NULL,0))close(fd);
+                else {conns[i].id=reverse++;conns[i].fd=fd;}
+            }
         }
         if (fds[0].revents & (POLLIN | POLLHUP)) {
             int r = recv_frame(in_fd, &rx);
@@ -371,6 +397,7 @@ int rh_tunnel_run(int in_fd, int out_fd) {
         }
     }
     reset_rx(&rx);
+    if(listener>=0)close(listener);
     buf_reset(&out);
     for (unsigned i = 0; i < TUN_MAX; i++) {
         if (conns[i].id) conn_close(&conns[i]);

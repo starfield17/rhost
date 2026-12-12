@@ -85,7 +85,7 @@ static int receipt(worker *w,unsigned tag,const char *code,const char *message) 
     w->reply.body=body.data;w->reply.size=body.size;w->reply.complete=1;
     return 1;
 }
-static int dispatch(frame *input,worker workers[SLOTS],unsigned slot) {
+static int dispatch(int tun_in,frame *input,worker workers[SLOTS],unsigned slot) {
     uint64_t id=rh_u64(input->header+4);
     uint32_t kind=rh_u32(input->header+12);
     if(!id || kind<2 || (kind>RH_FOLLOW && kind!=RH_FILES))return 0;
@@ -97,8 +97,9 @@ static int dispatch(frame *input,worker workers[SLOTS],unsigned slot) {
     if(pipe(pipefd)<0)return 0;
     pid_t pid=fork();
     if(pid==0) {
+        if(tun_in>=0)close(tun_in);
         close(pipefd[0]);
-        for(unsigned i=0;i<WORKERS;i++)if(workers[i].fd>=0)close(workers[i].fd);
+        for(unsigned i=0;i<SLOTS;i++)if(workers[i].fd>=0)close(workers[i].fd);
         if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(255);
         close(pipefd[1]);close(STDIN_FILENO);
         /* Keep descriptor zero reserved for the detached monitor's stdio setup. */
@@ -133,7 +134,7 @@ static int write_frame(int fd,const frame *f,size_t *sent) {
     return *sent==RH_MUX_HEADER+f->size;
 }
 static int is_tunnel(uint32_t kind) {
-    return kind>=RH_TCP_OPEN && kind<=RH_TCP_CLOSE;
+    return kind==RH_LISTEN || (kind>=RH_TCP_OPEN && kind<=RH_TCP_CLOSE);
 }
 static int spawn_tunnel(int *tun_in,worker workers[SLOTS]) {
     int to_tun[2],from_tun[2];
@@ -202,7 +203,7 @@ int rh_mux(void) {
             while(slot<limit && unfinished(&workers[slot]))slot++;
             if(slot==limit)slot=OVERFLOW;
             if(!unfinished(&workers[slot])) {
-                if(!dispatch(&input,workers,slot)){code=255;break;}
+                if(!dispatch(tun_in,&input,workers,slot)){code=255;break;}
                 reset(&input);
             }
         }

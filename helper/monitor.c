@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <sys/resource.h>
 #include "state.h"
+#include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -68,7 +69,7 @@ static void command_child(int directory,int lock,rh_start *q,int out[2],int err[
     sigset_t unblocked;sigemptyset(&unblocked);(void)sigprocmask(SIG_SETMASK,&unblocked,NULL);
     unsigned char ok=0;
     int input=openat(directory,"stdin",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    if(setsid()>=0 && input>=0 && chdir(q->cwd)==0 && dup2(input,0)>=0 && dup2(out[1],1)>=0 && dup2(err[1],2)>=0)ok=1;
+    if(setsid()>=0 && input>=0 && (q->ephemeral?rh_overlay_enter():chdir(q->cwd)==0) && dup2(input,0)>=0 && dup2(out[1],1)>=0 && dup2(err[1],2)>=0)ok=1;
     if(input>=0)close(input);
     close(out[1]);close(err[1]);close(directory);
     if(write(ack[1],&ok,1)!=1 || !ok)_exit(126);
@@ -77,6 +78,11 @@ static void command_child(int directory,int lock,rh_start *q,int out[2],int err[
     for(size_t i=0;i<q->envc;i++) {
         char *equals=strchr(q->env[i],'=');*equals=0;
         if(setenv(q->env[i],equals+1,1)<0)_exit(126);
+    }
+    if(q->port) {
+        const char *names[]={"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"};
+        char url[64];snprintf(url,sizeof url,"http://127.0.0.1:%u",q->port);
+        for(unsigned i=0;i<6;i++)if(setenv(names[i],url,1)<0)_exit(126);
     }
     execvp(q->argv[0],q->argv);_exit(errno==ENOENT?127:126);
 }
@@ -160,6 +166,7 @@ void rh_monitor(int directory,int lock,rh_start *q,rh_cgroup *group,int startup)
                 if(WIFEXITED(code)){status.completion=1;status.value=(unsigned)WEXITSTATUS(code);}
                 else if(WIFSIGNALED(code)){status.completion=2;status.value=(unsigned)WTERMSIG(code);}
                 else goto lost;
+                if(q->ephemeral && !rh_receipt(directory,q->cwd))status.incomplete=1;
                 exited=rh_millis();
             }
         }

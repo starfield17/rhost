@@ -46,8 +46,12 @@ int rh_parse_start(rh_reader *r,rh_start *q) {
     q->input=rh_read_bytes(r,&q->input_size);q->wait=rh_read_int(r);q->deadline=rh_read_long(r);
     /* A trailing opt-in field keeps the default RH01 payload and key hash. */
     if(rh_mux_active() && r->at<r->size) {
-        q->cgroup=rh_read_byte(r);
-        if(q->cgroup!=1)return 0;
+        unsigned flags=rh_read_byte(r);if(!flags || flags>7)return 0;
+        q->cgroup=flags&1;q->ephemeral=(flags>>1)&1;
+        if(flags&4){
+            if(r->size-r->at!=36)return 0;
+            r->at+=32; /* pinned destination digest, included in the launch fingerprint */
+            q->port=rh_read_int(r);if(!q->port || q->port>65535 || !q->wait)return 0;}
     }
     uint64_t expiry;
     return rh_done(r) && q->input && rh_generation(q->generation) && rh_key(q->key,&expiry) && expiry==q->expiry && q->cwd && *q->cwd && q->wait<=300000 && q->deadline<=604800000;

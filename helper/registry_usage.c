@@ -21,12 +21,37 @@ int rg_identity(const char *name,char id[80],uint64_t *expiry,unsigned *phase){
     *phase=0;if(!strncmp(name,".pending-",9)){name+=9;*phase=1;}else if(!strncmp(name,".pruned-",8)){name+=8;*phase=2;}
     if(!rh_key(name,expiry) || strlen(name)>=80)return 0;strcpy(id,name);return 1;
 }
+static int layer_bytes(int fd,uint64_t *bytes,unsigned depth,unsigned *remaining) {
+    DIR *d=fdopendir(fd);if(!d){close(fd);return 0;}
+    struct dirent *p;int ok=1;
+    while((errno=0,p=readdir(d))) {
+        if(!strcmp(p->d_name,".") || !strcmp(p->d_name,".."))continue;
+        struct stat st;
+        if(!*remaining || depth>64 || fstatat(fd,p->d_name,&st,AT_SYMLINK_NOFOLLOW)<0){ok=0;break;}
+        (*remaining)--;
+        if(S_ISDIR(st.st_mode)){
+            int child=openat(fd,p->d_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+            if(child<0 || !layer_bytes(child,bytes,depth+1,remaining)){ok=0;break;}
+        }else if(st.st_size<0 || UINT64_MAX-*bytes<(uint64_t)st.st_size){ok=0;break;}
+        else *bytes+=(uint64_t)st.st_size;
+    }
+    if(errno)ok=0;closedir(d);return ok;
+}
 static int logical(int dir,uint64_t *bytes){
     *bytes=0;int copy=dup(dir);DIR *entries=copy<0?NULL:fdopendir(copy);if(!entries){if(copy>=0)close(copy);return 0;}
     struct dirent *p;int ok=1;size_t count=0;
     while((errno=0,p=readdir(entries))){if(!strcmp(p->d_name,".") || !strcmp(p->d_name,".."))continue;
         struct stat st;if(++count>1024 || fstatat(dir,p->d_name,&st,AT_SYMLINK_NOFOLLOW)<0 || st.st_uid!=geteuid()){ok=0;break;}
         if(S_ISSOCK(st.st_mode) && !strcmp(p->d_name,"control.sock"))continue;
+        if(S_ISDIR(st.st_mode) && !faccessat(dir,"baseline",F_OK,0)) {
+            if(!strcmp(p->d_name,"work"))continue;
+            if(!strcmp(p->d_name,"upper") || !strcmp(p->d_name,"staged")){
+                unsigned remaining=65536;
+                int fd=openat(dir,p->d_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+                if(fd<0 || !layer_bytes(fd,bytes,0,&remaining)){ok=0;break;}
+                continue;
+            }
+        }
         if(!S_ISREG(st.st_mode) || st.st_size<0 || UINT64_MAX-*bytes<(uint64_t)st.st_size){ok=0;break;}*bytes+=(uint64_t)st.st_size;
     }
     if(errno)ok=0;closedir(entries);return ok;

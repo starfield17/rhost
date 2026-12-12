@@ -144,6 +144,8 @@ fn execute_call(
             | "run.list"
             | "run.prune"
             | "run.signal"
+            | "run.apply"
+            | "run.discard"
             | "state.list"
             | "state.usage"
             | "state.prune"

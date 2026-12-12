@@ -119,3 +119,26 @@ fn control_and_observation_requests_do_not_accept_launch_payloads() {
         assert!(!schema.is_valid(&request));
     }
 }
+
+#[test]
+fn scoped_start_options_require_their_context() {
+    let schema = validator();
+    let mut doc = start();
+    doc["params"]["ephemeral"] = true.into();
+    assert!(schema.is_valid(&doc));
+    doc["params"]["egress_via_local"] = true.into();
+    assert!(!schema.is_valid(&doc));
+    doc["params"]["egress_allow"] = "example.org:443".into();
+    doc["params"]["wait_ms"] = 0.into();
+    assert!(!schema.is_valid(&doc));
+    doc["params"]["wait_ms"] = 5000.into();
+    assert!(schema.is_valid(&doc));
+    for operation in ["run.apply", "run.discard"] {
+        doc["operation"] = operation.into();
+        assert!(!schema.is_valid(&doc));
+        doc["params"] = json!({"run_id":format!("2000000000-{}","b".repeat(64))});
+        assert!(schema.is_valid(&doc));
+        doc["params"]["program"] = json!({"argv":["false"]});
+        assert!(!schema.is_valid(&doc));
+    }
+}

@@ -60,7 +60,9 @@
         "run.matrix",
         "connection.observe",
         "connection.wait",
-        "run.autopsy"
+        "run.autopsy",
+        "run.apply",
+        "run.discard"
       ]
     },
     "host": {
@@ -1387,6 +1389,68 @@
           "host"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "run.apply"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id"
+            ],
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/generation"
+              },
+              "run_id": {
+                "$ref": "#/$defs/key"
+              }
+            }
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "run.discard"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id"
+            ],
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/generation"
+              },
+              "run_id": {
+                "$ref": "#/$defs/key"
+              }
+            }
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
     }
   ],
   "$defs": {
@@ -1557,6 +1621,18 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[^\\u0000]+$"
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "description": "Linux private cwd overlay. Poll an exited Run for its receipt."
+        },
+        "egress_via_local": {
+          "type": "boolean",
+          "description": "Proxy only during this start wait, until exit, interruption or disconnect."
+        },
+        "egress_allow": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$"
         }
       },
       "allOf": [
@@ -1573,6 +1649,61 @@
             "subdir": [
               "tree"
             ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "egress_via_local"
+            ],
+            "properties": {
+              "egress_via_local": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "egress_allow",
+              "wait_ms"
+            ],
+            "properties": {
+              "wait_ms": {
+                "minimum": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "egress_allow": false
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "ephemeral"
+            ],
+            "properties": {
+              "ephemeral": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cwd"
+            ],
+            "properties": {
+              "cwd": {
+                "not": {
+                  "enum": [
+                    "~",
+                    "/"
+                  ]
+                }
+              }
+            }
           }
         }
       ]

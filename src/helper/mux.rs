@@ -1,6 +1,9 @@
 //! One verified SSH channel with bounded, independently routed observations.
 mod bootstrap;
+mod egress;
 mod tcp;
+pub(crate) use egress::destination_valid;
+const LISTEN: u32 = 23;
 use super::{Helper, Writer, codec};
 use crate::{domain::Recovery, remote::Error};
 use std::collections::HashMap;
@@ -62,6 +65,7 @@ impl Frame {
         if id == 0
             || reply & REPLY == 0
             || (!(2..=COMPLETION).contains(&kind)
+                && kind != LISTEN
                 && kind != FILES
                 && !(TCP_OPEN..=TCP_CLOSE).contains(&kind))
             || size > codec::LIMIT
@@ -95,6 +99,7 @@ fn before(error: Error) -> Error {
 }
 
 struct Routing {
+    reverse: Mutex<Option<egress::Proxy>>,
     pending: Mutex<HashMap<u64, (u32, SyncSender<Frame>)>>,
     streams: Mutex<HashMap<u64, mpsc::Sender<Frame>>>,
     alive: AtomicBool,
@@ -103,6 +108,9 @@ struct Routing {
 impl Routing {
     fn close(&self) {
         self.alive.store(false, Ordering::Release);
+        if let Ok(mut reverse) = self.reverse.lock() {
+            reverse.take();
+        }
         if let Ok(mut pending) = self.pending.lock() {
             pending.clear();
         }
@@ -115,6 +123,14 @@ impl Routing {
         while let Ok(frame) = Frame::read(&mut input) {
             let id = frame.id;
             if (TCP_OPEN..=TCP_CLOSE).contains(&frame.kind) {
+                if id >> 63 == 1 {
+                    if let Ok(mut guard) = self.reverse.lock()
+                        && let Some(proxy) = guard.as_mut()
+                    {
+                        proxy.route(frame);
+                    }
+                    continue;
+                }
                 let Ok(mut streams) = self.streams.lock() else {
                     break;
                 };
@@ -179,6 +195,7 @@ impl Channel {
         let mut input = child.stdin.take().ok_or_else(missing_pipe)?;
         let mut stderr = child.stderr.take().ok_or_else(missing_pipe)?;
         let routing = Arc::new(Routing {
+            reverse: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
             alive: AtomicBool::new(true),

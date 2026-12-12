@@ -28,6 +28,7 @@ pub const SOURCES: &[(&str, &str)] = &[
         "collection_build.c",
         include_str!("../../helper/collection_build.c"),
     ),
+    ("ephemeral.c", include_str!("../../helper/ephemeral.c")),
     ("file_edit.c", include_str!("../../helper/file_edit.c")),
     ("file_patch.c", include_str!("../../helper/file_patch.c")),
     ("file_path.c", include_str!("../../helper/file_path.c")),

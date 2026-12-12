@@ -260,7 +260,7 @@ pub(crate) fn root() -> String {
         "\n",
         "Usage:\n",
         "  rhost request --from <file|->\n",
-        "  rhost run start|matrix|poll|autopsy|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
+        "  rhost run start|matrix|poll|apply|discard|autopsy|watch|wait|read|search|list|signal|prune <host> [run_id]\n",
         "  rhost push <local_dir> <host> [--name <tree>] [flags]\n",
         "  rhost pull <host> <remote_path> <local_dst> (--at <tree> | --run <run_id>)\n",
         "  rhost run --at <tree> --hosts <host,...> --command <script>\n",

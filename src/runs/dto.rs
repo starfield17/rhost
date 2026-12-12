@@ -17,7 +17,7 @@ pub fn bind(
     {
         return Err(protocol("foreign Run observation"));
     }
-    if kind == 5 && data["run_id"].as_str() != key {
+    if matches!(kind, 5 | 21 | 22) && data["run_id"].as_str() != key {
         return Err(protocol("foreign signal receipt"));
     }
     if kind == 4
@@ -106,12 +106,48 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
             }
             json!({"schema_generations":[9],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
         }
+        21 | 22 => {
+            let id = r.text()?;
+            super::request::key(&id)?;
+            json!({"run_id":id,"decision":if kind==21{"applied"}else{"discarded"}})
+        }
         20 => {
             let run = record(&mut r, true)?;
             super::autopsy::snapshot(&mut r, run)?
         }
         2 | 3 => {
-            json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false})
+            let mut data = json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false});
+            if !r.finished() {
+                let truncated = r.boolean()?;
+                let incomplete = r.boolean()?;
+                let count = r.int()?;
+                if count > 256 || truncated && !incomplete || data["run"]["status"] != "exited" {
+                    return Err(protocol("invalid ephemeral receipt"));
+                }
+                let mut changes = Vec::new();
+                for _ in 0..count {
+                    let path = r.text()?;
+                    let operation = match r.byte()? {
+                        1 => "add",
+                        2 => "modify",
+                        3 => "delete",
+                        _ => return Err(protocol("invalid change")),
+                    };
+                    let before = r.long()?;
+                    let after = r.long()?;
+                    if path.is_empty()
+                        || path.starts_with('/')
+                        || path.split('/').any(|p| p == "..")
+                        || before > 67108864
+                        || after > 67108864
+                    {
+                        return Err(protocol("invalid change evidence"));
+                    }
+                    changes.push(json!({"path":path,"operation":operation,"byte_delta":after as i64-before as i64}));
+                }
+                data["receipt"] = json!({"ephemeral_id":data["run"]["run_id"],"exit_code":data["run"]["completion"]["exit_code"],"truncated":truncated,"incomplete":incomplete,"changes":changes});
+            }
+            data
         }
         9 | 11 | 13 => {
             let run = record(&mut r, mux)?;
