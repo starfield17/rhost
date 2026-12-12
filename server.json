@@ -8,11 +8,11 @@
     "url": "https://github.com/starfield17/rhost",
     "source": "github"
   },
-  "version": "7.1.2",
+  "version": "8.0.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/starfield17/rhost/releases/download/v7.1.2/rhost_7.1.2.mcpb",
+      "identifier": "https://github.com/starfield17/rhost/releases/download/v8.0.0/rhost_8.0.0.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
