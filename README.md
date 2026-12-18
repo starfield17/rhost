@@ -1,4 +1,6 @@
 # rhost
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-starfield17-rhost-a276b197/badge.svg)](https://www.tensorblock.co/mcp/servers/github-starfield17-rhost-a276b197)
+
 
 **Operate SSH-reachable Linux and FreeBSD hosts from coding agents or scripts over standard OpenSSH.**
 
