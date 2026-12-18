@@ -117,11 +117,6 @@ fn read_pages_preserve_raw_bytes_and_snapshot_cursors() -> Result<(), String> {
         &bin.join("base64"),
         "if [ \"$1\" = -w0 ]; then /usr/bin/base64 | tr -d '\\n'; else exec /usr/bin/base64 \"$@\"; fi",
     )?;
-    // Simulate BSD/macOS wc leading-space padding so RHOST_FROM normalization is tested on Linux too.
-    executable(
-        &bin.join("wc"),
-        "size=$(/usr/bin/wc \"$@\")\nprintf '      %s\\n' \"$((size))\"",
-    )?;
     executable(
         &bin.join("wc"),
         r#"size=$(/usr/bin/wc "$@")
