@@ -117,6 +117,11 @@ fn read_pages_preserve_raw_bytes_and_snapshot_cursors() -> Result<(), String> {
         &bin.join("base64"),
         "if [ \"$1\" = -w0 ]; then /usr/bin/base64 | tr -d '\\n'; else exec /usr/bin/base64 \"$@\"; fi",
     )?;
+    // Simulate BSD/macOS wc leading-space padding so RHOST_FROM normalization is tested on Linux too.
+    executable(
+        &bin.join("wc"),
+        "size=$(/usr/bin/wc \"$@\")\nprintf '      %s\\n' \"$((size))\"",
+    )?;
     executable(
         &bin.join("wc"),
         r#"size=$(/usr/bin/wc "$@")
@@ -254,6 +259,11 @@ exit 2"#
         &bin.join("base64"),
         "if [ \"$1\" = -w0 ]; then /usr/bin/base64 | tr -d '\\n'; else exec /usr/bin/base64 \"$@\"; fi",
     )?;
+    // Simulate BSD/macOS wc leading-space padding so RHOST_FROM normalization is tested on Linux too.
+    executable(
+        &bin.join("wc"),
+        "size=$(/usr/bin/wc \"$@\")\nprintf '      %s\\n' \"$((size))\"",
+    )?;
     let script = exec(
         "work",
         "sh -c 'exit 4'",
@@ -267,11 +277,13 @@ exit 2"#
             id,
             exit_code,
             output,
+            range,
             ..
         } => {
             assert_eq!(id, "s_ex");
             assert_eq!(exit_code, 4);
             assert_eq!(output, b"\xff\xfehi");
+            assert_eq!(range, Some((10, 14)));
         }
         other => {
             return Err(format!(

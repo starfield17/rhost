@@ -69,7 +69,7 @@ pub fn exec_bounded(
     out.push_str("if [ -z \"$fg\" ]; then echo RHOST_ERR=unknownfg; exit 0; fi\n");
     out.push_str("if [ \"$fg\" != \"$want\" ]; then echo \"RHOST_FG=$fg\"; echo RHOST_ERR=busy; exit 0; fi\n");
     out.push_str(MARKER_SCAN_FUNC);
-    out.push_str("pre=$(wc -c < \"$LOG\" 2>/dev/null || echo 0)\n");
+    out.push_str("pre=$(wc -c < \"$LOG\" 2>/dev/null || echo 0); pre=$((pre))\n");
     out.push_str("TTY=$(tmux display-message -p -t \"$TMUX:0.0\" '#{pane_tty}' 2>/dev/null)\n");
     out.push_str("[ -n \"$TTY\" ] || { echo RHOST_ERR=notty; exit 0; }\n");
     out.push_str("stty -echo < \"$TTY\" 2>/dev/null || { echo RHOST_ERR=notty; exit 0; }\n");
@@ -83,7 +83,7 @@ pub fn exec_bounded(
     );
     out.push_str("if [ -z \"$fg\" ]; then echo RHOST_ERR=unknownfg; exit 0; fi\n");
     out.push_str("if [ \"$fg\" != \"$want\" ]; then echo \"RHOST_FG=$fg\"; echo RHOST_ERR=busy; exit 0; fi\n");
-    out.push_str("start=$(wc -c < \"$LOG\" 2>/dev/null || echo 0)\n");
+    out.push_str("start=$(wc -c < \"$LOG\" 2>/dev/null || echo 0); start=$((start))\n");
     // The command is pasted as one compound command, so it produces one marker.
     // The submitting newline is part of the paste: a separate `send-keys Enter`
     // can reach the pane before the paste, even inside one tmux command queue.

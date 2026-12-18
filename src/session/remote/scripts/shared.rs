@@ -78,7 +78,7 @@ pub(super) const SHELL_OF_FUNC: &str = r#"RHOST_SHELL_OF() {
 /// straddling two polls is still seen without ever reaching into a previous
 /// command's marker and reporting its exit status as this one's.
 pub(super) const MARKER_SCAN_FUNC: &str = r#"rh_window() {
-  cur=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+  cur=$(wc -c < "$LOG" 2>/dev/null || echo 0); cur=$((cur))
   from=$((scan - dlen + 1))
   [ "$from" -lt "$floor" ] && from=$floor
   if [ "$cur" -ge "$from" ]; then

@@ -70,7 +70,7 @@ pub fn recover(name_or_id: &str, timeout: Duration) -> String {
     out.push_str("[ -n \"$TTY\" ] || { echo RHOST_ERR=notty; exit 0; }\n");
     out.push_str("stty -echo < \"$TTY\" 2>/dev/null || { echo RHOST_ERR=notty; exit 0; }\n");
     out.push_str(MARKER_SCAN_FUNC);
-    out.push_str("start=$(wc -c < \"$LOG\" 2>/dev/null || echo 0); dpat=$(printf '\\033]133;D;'); dlen=${#dpat}\n");
+    out.push_str("start=$(wc -c < \"$LOG\" 2>/dev/null || echo 0); start=$((start)); dpat=$(printf '\\033]133;D;'); dlen=${#dpat}\n");
     out.push_str("tmux send-keys -t \"$TMUX:0.0\" C-c 2>/dev/null\n");
     out.push_str(&format!(
         "SECONDS=0; ready=0; floor=$((start + 1)); scan=$floor; while [ \"$SECONDS\" -lt {timeout_sec} ]; do\n"
