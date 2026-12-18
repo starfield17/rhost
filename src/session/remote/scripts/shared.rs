@@ -82,7 +82,7 @@ pub(super) const MARKER_SCAN_FUNC: &str = r#"rh_window() {
   from=$((scan - dlen + 1))
   [ "$from" -lt "$floor" ] && from=$floor
   if [ "$cur" -ge "$from" ]; then
-    tail -c +"$from" "$LOG" 2>/dev/null | head -c $((cur - from + 1)) | grep -aqF "$dpat" && { scan=$cur; return 0; }
+    tail -c +"$from" "$LOG" 2>/dev/null | head -c $((cur - from + 1)) | LC_ALL=C grep -aqF -- "$dpat" && { scan=$cur; return 0; }
   fi
   scan=$cur
   return 1

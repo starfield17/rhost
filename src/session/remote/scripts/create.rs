@@ -129,6 +129,11 @@ pub fn create(meta: &Meta, pane_shell_command: &str) -> String {
         "if [ ! -f \"$DIR/ready\" ]; then RHOST_TMUX kill-session -t {tmux} 2>/dev/null; rm -rf \"$DIR\"; echo RHOST_ERR=notready; exit 0; fi\n"
     ));
     out.push_str("rm -f \"$DIR/ready\"\n");
+    // Wait for the bootstrap prompt marker to flush through pipe-pane before
+    // truncating the log, so the first exec on a cold pane never reads stale
+    // bootstrap chatter as its own idle prompt.
+    out.push_str("dpat=$(printf '\\033]133;D;')\n");
+    out.push_str("i=0; while [ \"$i\" -lt 20 ]; do LC_ALL=C grep -aqF -- \"$dpat\" \"$LOG\" 2>/dev/null && break; sleep 0.05; i=$((i+1)); done\n");
     // Drop the bootstrap chatter so a read from offset 0 starts clean:
     // `pipe-pane`'s `cat` appends, so truncating is safe.
     out.push_str(": > \"$LOG\"\n");

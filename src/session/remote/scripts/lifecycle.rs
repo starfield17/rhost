@@ -84,6 +84,12 @@ pub fn recover(name_or_id: &str, timeout: Duration) -> String {
     out.push_str("  if [ \"$fg\" = \"$want\" ] && rh_window; then ready=1; break; fi\n");
     out.push_str("  sleep 0.1\n");
     out.push_str("done\n");
+    out.push_str("if [ \"$ready\" != 1 ]; then\n");
+    out.push_str(
+        "  fg=$(tmux display-message -p -t \"$TMUX:0.0\" '#{pane_current_command}' 2>/dev/null)\n",
+    );
+    out.push_str("  if [ \"$fg\" = \"$want\" ] && rh_window; then ready=1; fi\n");
+    out.push_str("fi\n");
     out.push_str(
         "fg=$(tmux display-message -p -t \"$TMUX:0.0\" '#{pane_current_command}' 2>/dev/null)\n",
     );

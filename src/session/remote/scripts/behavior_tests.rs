@@ -1,7 +1,7 @@
 //! Exercise the generated session helper in bash with failing tmux commands.
 //! This uses local stand-ins for tools; no SSH target or real pane is needed.
 
-use super::{ReadOffset, SendKind, close, read, send};
+use super::{ReadOffset, SendKind, close, exec, read, send};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -199,5 +199,92 @@ printf '%s\n' "$((size))""#,
         assert_eq!(page.data, expected, "{offset:?} {mode}");
     }
     std::fs::remove_dir_all(root).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// SESSION-006 / SESSION-011: binary bytes before the completion marker, a
+/// split-write flush between the marker prefix and `<exit>\007`, and a marker
+/// arriving right on the deadline rollover must still decode cleanly.
+#[test]
+fn exec_handles_split_marker_flush_binary_output_and_settle() -> Result<(), String> {
+    let root = std::env::temp_dir().join(format!("rhost-exec-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    let session = root.join("remote/sessions/s_ex");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&session).map_err(|error| error.to_string())?;
+    std::fs::write(root.join("tty"), b"").map_err(|error| error.to_string())?;
+    std::fs::write(session.join("pty.log"), b"").map_err(|error| error.to_string())?;
+    std::fs::write(
+        session.join("meta.json"),
+        r#"{"schema_version":1,"id":"s_ex","name":"work","tmux_session":"rhost_s_ex","shell":"bash","created_at":"now"}"#,
+    )
+    .map_err(|error| error.to_string())?;
+    let token = "d".repeat(32);
+    executable(
+        &bin.join("tmux"),
+        &format!(
+            r#"log="$RHOST_REMOTE_STATE/sessions/s_ex/pty.log"
+case "$1" in
+  has-session) exit 0 ;;
+  display-message)
+    case "$*" in
+      *pane_current_command*) printf 'bash\n' ;;
+      *pane_tty*) printf '%s\n' "$RHOST_TEST_TTY" ;;
+    esac
+    exit 0 ;;
+  send-keys)
+    printf '\033]133;D;0\007' >> "$log"
+    exit 0 ;;
+  load-buffer)
+    cat >/dev/null
+    # Emit invalid UTF-8 + split completion marker prefix first, then code+BEL
+    # and trailing PROMPT_COMMAND marker asynchronously.
+    printf '\377\376hi\033]133;R;{token};' >> "$log"
+    ( sleep 0.1; printf '4\007' >> "$log"; sleep 0.05; printf '\033]133;D;4\007' >> "$log" ) >/dev/null 2>&1 &
+    exit 0 ;;
+  delete-buffer) exit 0 ;;
+esac
+exit 2"#
+        ),
+    )?;
+    executable(&bin.join("flock"), "exit 0")?;
+    executable(&bin.join("stty"), "exit 0")?;
+    executable(
+        &bin.join("base64"),
+        "if [ \"$1\" = -w0 ]; then /usr/bin/base64 | tr -d '\\n'; else exec /usr/bin/base64 \"$@\"; fi",
+    )?;
+    let script = exec(
+        "work",
+        "sh -c 'exit 4'",
+        std::time::Duration::from_secs(3),
+        &token,
+    );
+    let stdout = run(&script, &root, "split")?;
+    let parsed = crate::session::parse_exec(&stdout, &token);
+    match parsed {
+        crate::session::ExecResult::Completed {
+            id,
+            exit_code,
+            output,
+            ..
+        } => {
+            assert_eq!(id, "s_ex");
+            assert_eq!(exit_code, 4);
+            assert_eq!(output, b"\xff\xfehi");
+        }
+        other => {
+            return Err(format!(
+                "expected completed split marker, got {other:?}: {stdout}"
+            ));
+        }
+    }
+    // Post-exec settle waited for the trailing D;4 prompt marker before exiting.
+    let log = std::fs::read(session.join("pty.log")).map_err(|e| e.to_string())?;
+    assert!(
+        log.windows(10).any(|w| w == b"\x1b]133;D;4\x07"),
+        "expected post-exec settle to observe trailing prompt marker: {log:?}"
+    );
+    std::fs::remove_dir_all(&root).map_err(|error| error.to_string())?;
     Ok(())
 }

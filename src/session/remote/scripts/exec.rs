@@ -95,6 +95,9 @@ pub fn exec_bounded(
     out.push_str(&format!(
         "SECONDS=0; found=0; died=0; floor=$((start + 1)); scan=$floor; while [ \"$SECONDS\" -lt {timeout_sec} ]; do rh_window && {{ found=1; break; }}; if ! tmux has-session -t \"$TMUX\" 2>/dev/null; then died=1; break; fi; if [ \"$SECONDS\" -ge 5 ]; then sleep 1; elif [ \"$SECONDS\" -ge 1 ]; then sleep 0.5; else sleep 0.1; fi; done\n"
     ));
+    // Re-check once after the deadline loop exits so a marker flushed during
+    // the final sleep (or a whole-second bash SECONDS rollover) is not lost.
+    out.push_str("[ \"$found\" = 1 ] || [ \"$died\" = 1 ] || { rh_window && found=1; }\n");
     out.push_str("if [ \"$died\" = 1 ]; then echo RHOST_ERR=sessiondied; exit 0; fi\n");
     // A command that outlived its deadline is interrupted, and then the shell is
     // *proved* usable before the session is handed back: Ctrl-C followed by a
@@ -114,16 +117,19 @@ pub fn exec_bounded(
     out.push_str("fi\n");
     // Locate this invocation's marker, validate the status that follows *it*, and
     // emit the exact fields the parser expects.
-    out.push_str("dline=$(tail -c +$((start+1)) \"$LOG\" | grep -aboF \"$rpat\" | head -1)\n");
+    out.push_str(
+        "dline=$(tail -c +$((start+1)) \"$LOG\" | LC_ALL=C grep -aboF -- \"$rpat\" | head -1)\n",
+    );
     out.push_str("doff=${dline%%:*}\n");
     out.push_str("abs=$((start + doff))\n");
-    out.push_str("seg=$(tail -c +$((abs+1)) \"$LOG\" | head -c $((dlen + 8)))\n");
+    out.push_str("bel=$(printf '\\007')\n");
+    out.push_str("i=0; while [ \"$i\" -lt 20 ]; do seg=$(tail -c +$((abs+1)) \"$LOG\" | head -c $((dlen + 8))); case \"$seg\" in *\"$bel\"*) break;; esac; sleep 0.05; i=$((i+1)); done\n");
     // Take the digits that follow the marker we located: a greedy match over the
     // whole window would read the *last* marker in it, so an interrupt landing next
     // to a completion reported the wrong status.
     out.push_str("tmp=${seg#\"$rpat\"}\n");
     out.push_str("code=${tmp%%[!0-9]*}\n");
-    out.push_str("bel=$(printf '\\007'); after=${tmp#\"$code\"}\n");
+    out.push_str("after=${tmp#\"$code\"}\n");
     out.push_str("case \"$code\" in ''|*[!0-9]*) echo RHOST_ERR=protocol; exit 0;; esac\n");
     out.push_str("[ \"$code\" -le 255 ] 2>/dev/null || { echo RHOST_ERR=protocol; exit 0; }\n");
     out.push_str(
@@ -141,5 +147,11 @@ pub fn exec_bounded(
         "tail -c +$((start+1)) \"$LOG\" | head -c \"$((abs - start))\" | tail -c \"$lim\" | base64 -w0\n",
     );
     out.push_str("printf '\\n'\n");
+    // Best-effort settle for the shell's post-command prompt marker while the
+    // writer lock is still held so the next exec's idle probe never matches it.
+    out.push_str(
+        "dpat=$(printf '\\033]133;D;'); dlen=${#dpat}; floor=$((abs + 1)); scan=$floor; i=0\n",
+    );
+    out.push_str("while [ \"$i\" -lt 10 ]; do rh_window && break; sleep 0.02; i=$((i+1)); done\n");
     out
 }

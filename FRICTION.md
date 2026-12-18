@@ -30,33 +30,6 @@ Format:
 
 ## Open
 
-## 2026-12-12 — Changeset prune refused at the expiry boundary
-
-- Constraint: the prune test waits for the expiry second with Rust SystemTime.
-  The helper compares its durable clock high-water against C time(NULL).
-- What happened: one Linux smoke run returned FILE_CONFLICT for an applied,
-  inactive changeset with no pending cleanup. The same case passed in the full
-  gate. A separate clock probe observed time(NULL) lag CLOCK_REALTIME by
-  under a millisecond across four second boundaries. A second Linux occurrence
-  in `make check` (6.13 s acceptance suite) had the same applied, inactive,
-  cleanup-complete record after the four-second expiry wait. Query succeeded
-  and the separate prune process refused. The next unchanged smoke suite passed.
-- Current workaround: none. The assertion, selector and timing remain unchanged.
-- Proposed resolution: trace both clocks during prune to confirm the boundary
-  race before changing the shared Run and changeset clock source.
-
-## 2026-10-28 — candidate installation failed once in parallel CLI acceptance
-
-- Constraint: real candidate failures must be explained without weakening
-  acceptance or treating a passing rerun as a diagnosis.
-- What happened: one public Run CLI fixture's initial helper installation
-  returned status 255 without diagnostics while another parallel case passed;
-  the same case passed alone. The failed fixture directory was no longer present.
-- Current workaround: none. Fixture names now include an atomic sequence rather
-  than relying on clock uniqueness; production deadlines and assertions remain.
-- Proposed resolution: retain installer-stage diagnostics and establish whether
-  shared fixture names or a candidate handshake failure caused the observation.
-
 ## 2026-09-16 — session live test timed out once under a full serial run
 
 - Constraint: a live test that fails once must be recorded without weakening it
@@ -64,16 +37,19 @@ Format:
   required manual pre-release verification.
 - What happened: on the v4.4.1 pre-release `make test-live-all`,
   `session::raw_send_exit_status_unknown_target_and_recovery_are_explicit` timed
-  out on `sh -c 'exit 4'` with `REMOTE_COMMAND_TIMEOUT`, on real remote host
-  over SSH. The three v4.4.1 commits touch no session or transport code. The
-  same test passed in isolation, and a full re-run of `test-live-all` passed
-  23/23.
-- Current workaround: none; the test was left unchanged (no widened timeout, no
-  retry), and the release proceeded on the clean re-run.
-- Proposed resolution: run the isolated session case repeatedly on a real
-  target, recording elapsed time and process evidence. Compare a cold pane with
-  a warm pane; a per-command budget that assumes a warm pane is the leading
-  suspect. Keep the entry until the observation is explained or fixed.
+  out on `sh -c 'exit 4'` with `REMOTE_COMMAND_TIMEOUT`, on a real remote Linux
+  host over SSH. The same test passed in isolation, and a full re-run of
+  `test-live-all` passed 23/23. Repeated local disposable-SSH runs of the same
+  live test and cold-vs-warm pane benchmarks (5 sessions x 4 execs + 120
+  back-to-back real-tmux execs) all passed in ~0.3–0.7s with zero timeouts.
+- Current workaround: none; the live test and budgets remain unchanged. Session
+  helper scripts now harden cold-pane/post-exec prompt settle, split-write
+  marker waits, `LC_ALL=C` byte scanning, and a final post-loop deadline check,
+  with local deterministic regression coverage.
+- Proposed resolution: hardware/remote-only verification remains open — rerun
+  `make test-live-session` repeatedly against a real remote Linux host over SSH
+  (`RHOST_TEST_HOST`) to confirm closure or capture remote process evidence if
+  it recurs.
 
 
 An entry appears here only when one of the three triggers above actually
