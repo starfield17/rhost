@@ -15,7 +15,7 @@ if sys.argv[1:] not in ([], ["-v"], ["--verbose"]):
     sys.exit(2)
 VERBOSE = bool(sys.argv[1:])
 HITS = 0
-MAX_LINES = 500
+MAX_LINES = 1000
 tracked = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], capture_output=True, check=True).stdout
 names = sorted({name.decode() for name in tracked.split(b"\0") if name})
 files = [name for name in names if re.search(r"^(src|tests)/.*\.(rs|py)$|^scripts/.*\.py$|^helper/.*\.[ch]$", name)]

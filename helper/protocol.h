@@ -13,8 +13,16 @@
 #include <stddef.h>
 #include <stdint.h>
 #define RH_LIMIT (8u * 1024u * 1024u)
-typedef struct { unsigned char *data; size_t size, capacity; int failed; } rh_buf;
-typedef struct { const unsigned char *data; size_t size, at; int failed; } rh_reader;
+typedef struct {
+    unsigned char *data;
+    size_t size, capacity;
+    int failed;
+} rh_buf;
+typedef struct {
+    const unsigned char *data;
+    size_t size, at;
+    int failed;
+} rh_reader;
 uint32_t rh_u32(const unsigned char *p);
 uint64_t rh_u64(const unsigned char *p);
 void rh_put32(unsigned char *p, uint32_t n);
@@ -33,13 +41,18 @@ int rh_done(const rh_reader *r);
 int rh_emit(uint32_t kind, const rh_buf *body);
 int rh_refuse(uint32_t kind, const char *code, const char *message);
 void rh_sha256(const void *data, size_t size, unsigned char out[32]);
-typedef struct {uint32_t h[8];uint64_t size;unsigned char pending[64];size_t used;} rh_hash;
+typedef struct {
+    uint32_t h[8];
+    uint64_t size;
+    unsigned char pending[64];
+    size_t used;
+} rh_hash;
 void rh_hash_init(rh_hash *h);
-void rh_hash_update(rh_hash *h,const void *data,size_t size);
-void rh_hash_finish(rh_hash *h,unsigned char out[32]);
+void rh_hash_update(rh_hash *h, const void *data, size_t size);
+void rh_hash_finish(rh_hash *h, unsigned char out[32]);
 void rh_hex(const unsigned char *p, size_t n, char *out);
-int rh_utf8(const unsigned char *p,size_t n,int allow_nul);
-int rh_binary_hash(const char *executable,char out[65]);
+int rh_utf8(const unsigned char *p, size_t n, int allow_nul);
+int rh_binary_hash(const char *executable, char out[65]);
 int rh_boot_id(char out[37]);
 const char *rh_context_error(void);
 #endif
