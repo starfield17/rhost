@@ -58,7 +58,7 @@ static int handshake(int directory,const char *expected_image,const char **detai
     uint32_t capabilities=rh_read_int(&r);char *boot=rh_read_text(&r),*image=rh_read_text(&r);
     const uint32_t limits[]={8388608,12582912,8388608,67108864,1048576};
     for(size_t i=0;i<sizeof limits/sizeof limits[0];i++)if(rh_read_int(&r)!=limits[i])ok=0;
-    if(!ok || !rh_done(&r)){*detail="invalid candidate probe limits";}
+    if(!ok || !rh_done(&r)){*detail="invalid candidate probe limits";ok=0;}
     else if(!digest || strcmp(digest,RHOST_SOURCE_DIGEST)){*detail="candidate source digest mismatch";ok=0;}
     else if(!os || !*os || !arch || !*arch || (capabilities&7)!=7 || !boot || (*boot && strlen(boot)!=36)){*detail="invalid candidate probe fields";ok=0;}
     else if(!image || strcmp(image,expected_image)){*detail="candidate image digest mismatch";ok=0;}
