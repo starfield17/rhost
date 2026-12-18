@@ -44,10 +44,20 @@ impl Helper<'_> {
                 .split(|b| *b == b'\n')
                 .any(|s| s == marker.as_bytes())
         {
-            return Err(Error::new(
-                "REMOTE_EXECUTION_UNKNOWN",
-                "helper preparation did not return evidence; the requested operation was not submitted",
-            ));
+            let detail = String::from_utf8_lossy(&stderr)
+                .trim()
+                .chars()
+                .take(4096)
+                .collect::<String>();
+            let message = if detail.is_empty() {
+                "helper preparation did not return evidence; the requested operation was not submitted"
+                    .to_string()
+            } else {
+                format!(
+                    "helper preparation did not return evidence; the requested operation was not submitted: {detail}"
+                )
+            };
+            return Err(Error::new("REMOTE_EXECUTION_UNKNOWN", message));
         }
         if run.exit != Some(0)
             || !stdout

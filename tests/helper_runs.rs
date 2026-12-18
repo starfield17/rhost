@@ -429,6 +429,9 @@ fn installer_rejects_wrong_binary_digest_before_replacing_a_working_image() {
     );
 }
 
+#[path = "helper_runs/install.rs"]
+mod install;
+
 #[path = "helper_runs/watch.rs"]
 mod watch;
 

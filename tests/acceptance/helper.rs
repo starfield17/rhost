@@ -454,3 +454,45 @@ fn fixed_helper_verifies_abi_and_pin_without_writing_a_helper_cache() -> Result<
     assert!(uname.iter().all(|c| c.args == ["-s"]));
     Ok(())
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn installer_failure_surfaces_stage_diagnostics_instead_of_unknown_255() -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = Harness::open("installer-diagnostics")?;
+    local_host(&h)?;
+    let unsafe_cache = h.path("unsafe-cache");
+    std::fs::create_dir_all(&unsafe_cache).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&unsafe_cache, std::fs::Permissions::from_mode(0o777))
+        .map_err(|e| e.to_string())?;
+    let h_unsafe = h.env("RHOST_HELPER_CACHE_DIR", &unsafe_cache.to_string_lossy());
+    let failed = request(&h_unsafe, "helper.prepare")?;
+    want_code(&failed, "HELPER_PREPARATION_FAILED")?;
+    let message = failed["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("rhost helper installation failed at stage 1"),
+        "{failed}"
+    );
+
+    // An actual SSH exit 255 without marker stays REMOTE_EXECUTION_UNKNOWN but keeps stderr.
+    let h2 = Harness::open("prepare-ssh-255")?;
+    h2.stub(
+        "ssh",
+        r#"for arg do last=$arg; done
+case "$last" in
+  *--install-cache*) printf '%s\n' 'ssh transport dropped' >&2; exit 255 ;;
+  *) exec /bin/sh -c "$last" ;;
+esac"#,
+    )?;
+    let unknown = request(&h2, "helper.prepare")?;
+    want_code(&unknown, "REMOTE_EXECUTION_UNKNOWN")?;
+    assert!(
+        unknown["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("ssh transport dropped"),
+        "{unknown}"
+    );
+    Ok(())
+}
