@@ -117,7 +117,7 @@ void rh_state_close(rh_state *s) {
     s->root=s->runs=s->registry=-1;
 }
 int rh_clock_read(rh_state *s,uint64_t *now) {
-    time_t value=time(NULL);if(value<0)return 0;*now=(uint64_t)value;
+    struct timespec value;if(clock_gettime(CLOCK_REALTIME,&value)<0 || value.tv_sec<0)return 0;*now=(uint64_t)value.tv_sec;
     unsigned char *data=NULL;size_t size=0;
     if(rh_file(s->root,"clock",&data,&size,8)) {
         if(size!=8){free(data);return 0;}

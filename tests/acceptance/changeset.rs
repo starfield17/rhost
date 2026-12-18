@@ -326,3 +326,40 @@ fn recovery_reconciles_abandoned_atomic_writes_under_exclusive_ownership() -> Re
     assert_eq!(read_bytes(&path)?, b"x\n");
     Ok(())
 }
+
+#[test]
+fn pruning_at_the_realtime_second_boundary_never_lags_system_time() -> Result<(), String> {
+    let h = Harness::open("changeset-expiry-boundary")?;
+    let (generation, time) = prepare_native(&h)?;
+    let expiry = time + 2;
+    let path = create(&h, "files/a", b"a")?;
+    let id = format!("{expiry}-{}", "9".repeat(64));
+    let request = json!({"op":"changeset.apply","generation":generation,"key":id,"expires_unix":expiry,"changes":[{"op":"write","path":path,"if_hash":sha256_hex(b"a"),"content":"eAo="}]});
+    assert_eq!(ask(&h, request.clone())?["record"]["status"], "applied");
+    let wait_until = |target: u64| -> Result<(), String> {
+        loop {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?;
+            if now.as_secs() >= target {
+                return Ok(());
+            }
+            let remaining = std::time::Duration::from_secs(target).saturating_sub(now);
+            if remaining > std::time::Duration::from_millis(15) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+    };
+    // Spin right across the CLOCK_REALTIME rollover and immediately prune with
+    // no intervening query or sleep, catching any time(NULL) coarse-tick lag.
+    wait_until(expiry)?;
+    let pruned = ask(
+        &h,
+        json!({"op":"changeset.prune","generation":generation,"id":id}),
+    )?;
+    assert_eq!(pruned["pruned"], true, "{pruned}");
+    assert_eq!(ask(&h, request)?["error"], "REQUEST_EXPIRED");
+    Ok(())
+}
