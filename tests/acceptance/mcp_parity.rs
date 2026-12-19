@@ -170,6 +170,8 @@ fn mcp_audit_and_connection_reset_match_cli() -> Result<(), String> {
 fn mcp_if_boot_id_enforced_across_term_transfer_brief_and_admin() -> Result<(), String> {
     let h = Harness::open("mcp-boot-guard-parity")?;
     h.stub("ssh", TUNNEL_AND_LOCAL_SSH)?;
+    // Stub tmux so session.list passes hermetically on runners without tmux installed (e.g. macOS CI).
+    h.stub("tmux", "exit 0")?;
     let state = h.path("remote-state").to_string_lossy().into_owned();
     let h = h.env("RHOST_REMOTE_STATE", &state);
     h.write("sample.txt", "hello\n", None)?;
