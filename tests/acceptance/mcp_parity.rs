@@ -357,10 +357,10 @@ fn mcp_run_error_lists_all_actions_and_fs_parity_works() -> Result<(), String> {
         None,
     )?;
     let manifest = h.path("batch.json");
-    // Stub scp to strip "gpu:" prefix so local cp succeeds hermetically.
+    // Stub scp to strip "gpu:" prefix so local cp succeeds hermetically under POSIX sh.
     h.stub(
         "scp",
-        r#"src="${@: -2:1}"; dst="${@: -1:1}"; cp -- "${src#gpu:}" "${dst#gpu:}""#,
+        r#"prev=""; last=""; for a in "$@"; do prev="$last"; last="$a"; done; cp -- "${prev#gpu:}" "${last#gpu:}""#,
     )?;
     let batched = m.call(
         7,
@@ -407,7 +407,7 @@ fn mcp_run_error_lists_all_actions_and_fs_parity_works() -> Result<(), String> {
     h.stub(
         "rsync",
         &format!(
-            "printf '%s\\n' \"$@\" > {}\nsrc=\"${{@: -2:1}}\"; dst=\"${{@: -1:1}}\"; cp -- \"${{src#gpu:}}\" \"${{dst#gpu:}}\"\n",
+            "printf '%s\\n' \"$@\" > {}\nprev=\"\"; last=\"\"; for a in \"$@\"; do prev=\"$last\"; last=\"$a\"; done\ncp -- \"${{prev#gpu:}}\" \"${{last#gpu:}}\"\n",
             crate::support::shell_quote(&rsync_log.to_string_lossy())
         ),
     )?;

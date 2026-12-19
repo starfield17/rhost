@@ -163,8 +163,12 @@ int rh_install(const char *path, const char *executable, const char *expected_ha
     }
     phase = 2;
     detail = "install lock";
-    errno = 0;
-    lock = openat(directory, "install.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    for (int attempt = 0; attempt < 8; attempt++) {
+        errno = 0;
+        lock = openat(directory, "install.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (lock >= 0 || (errno != EINTR && errno != ENOENT))
+            break;
+    }
     if (lock < 0 || fstat(lock, &info) < 0) {
         err = errno;
         goto done;
