@@ -62,7 +62,14 @@
         "connection.wait",
         "run.autopsy",
         "run.apply",
-        "run.discard"
+        "run.discard",
+        "tunnel.open",
+        "tunnel.list",
+        "tunnel.close",
+        "audit",
+        "connection.reset",
+        "fs.mirror",
+        "fs.batch"
       ]
     },
     "host": {
@@ -413,8 +420,7 @@
                 "type": "boolean"
               }
             }
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -435,8 +441,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {}
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -475,8 +480,7 @@
                 "description": "Milliseconds; zero uses the operation default."
               }
             }
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -504,8 +508,7 @@
                 "description": "Milliseconds; zero uses the operation default."
               }
             }
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -552,8 +555,7 @@
               "session",
               "command"
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -667,8 +669,7 @@
                 }
               }
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -807,8 +808,7 @@
                 }
               }
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -844,8 +844,7 @@
             "required": [
               "session"
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -875,8 +874,7 @@
             "required": [
               "session"
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1113,8 +1111,7 @@
         "properties": {
           "params": {
             "$ref": "#/$defs/host_brief"
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1143,12 +1140,14 @@
                   },
                   "dry_run": {
                     "const": false
+                  },
+                  "excludes": {
+                    "maxItems": 0
                   }
                 }
               }
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1180,12 +1179,14 @@
                   },
                   "mkdir_parents": {
                     "const": false
+                  },
+                  "excludes": {
+                    "maxItems": 0
                   }
                 }
               }
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1211,12 +1212,14 @@
                 "properties": {
                   "mkdir_parents": {
                     "const": false
+                  },
+                  "resume": {
+                    "const": false
                   }
                 }
               }
             ]
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1235,8 +1238,7 @@
         "properties": {
           "params": {
             "$ref": "#/$defs/device_push"
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1255,8 +1257,7 @@
         "properties": {
           "params": {
             "$ref": "#/$defs/device_pull"
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1303,8 +1304,7 @@
                 "description": "Milliseconds; zero uses the operation default."
               }
             }
-          },
-          "if_boot_id": false
+          }
         },
         "required": [
           "host"
@@ -1445,6 +1445,154 @@
                 "$ref": "#/$defs/key"
               }
             }
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "tunnel.open"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/tunnel_open"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "tunnel.list"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
+          "host": false,
+          "if_boot_id": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "tunnel.close"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/tunnel_close"
+          },
+          "host": false,
+          "if_boot_id": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "audit"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/audit"
+          },
+          "host": false,
+          "if_boot_id": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "connection.reset"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "fs.mirror"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/fs_transfer"
+              },
+              {
+                "properties": {
+                  "mkdir_parents": {
+                    "const": false
+                  },
+                  "resume": {
+                    "const": false
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "fs.batch"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/fs_batch"
           }
         },
         "required": [
@@ -1936,6 +2084,14 @@
         "mode": {
           "type": "string",
           "pattern": "^[0-7]{3,4}$"
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854
         }
       }
     },
@@ -2002,6 +2158,11 @@
               }
             ]
           }
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854
         }
       }
     },
@@ -2764,6 +2925,17 @@
         },
         "mkdir_parents": {
           "type": "boolean"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "excludes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\u0000]+$"
+          }
         }
       }
     },
@@ -2963,6 +3135,83 @@
         },
         "wait": {
           "type": "boolean"
+        }
+      }
+    },
+    "fs_batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest"
+      ],
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000]+$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tunnel_open": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "local",
+            "reverse",
+            "socks"
+          ]
+        },
+        "listen": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000]+$"
+        },
+        "destination": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "mode": {
+          "enum": [
+            "ssh",
+            "helper"
+          ]
+        },
+        "allow_exposure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "tunnel_close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tunnel_id"
+      ],
+      "properties": {
+        "tunnel_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\u0000]+$"
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "host": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
         }
       }
     }

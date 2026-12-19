@@ -169,7 +169,24 @@ impl Outcome {
                 let mut result = serde_json::to_value(dto::session_exec(host, &value.outcome))?;
                 result["data"]["output_range"] = value
                     .range
-                    .map(|(from, until)| serde_json::json!({"from":from,"until":until,"next_request":if value.output().0.truncated(){Some(serde_json::json!({"operation":"session.read","params":{"session":value.id().map(|i|i.as_str()),"since":from,"until":until,"max_bytes":4096}}))}else{None}}))
+                    .map(|(from, until)| {
+                        let next_request = value.output().0.truncated().then(|| {
+                            serde_json::json!({
+                                "operation": "session.read",
+                                "params": {
+                                    "session": value.id().map(|id| id.as_str()),
+                                    "since": from,
+                                    "until": until,
+                                    "max_bytes": 4096,
+                                },
+                            })
+                        });
+                        serde_json::json!({
+                            "from": from,
+                            "until": until,
+                            "next_request": next_request,
+                        })
+                    })
                     .into();
                 Ok(result)
             }
@@ -197,13 +214,22 @@ impl Outcome {
         }
     }
 }
-pub(crate) fn execute(
+pub(super) fn execute(
     client: &Client,
     host: &str,
     request: &Request,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Outcome, Error> {
-    let observation = Observation::new(client, cancelled);
+    execute_guarded(client, host, request, cancelled, None)
+}
+pub(crate) fn execute_guarded(
+    client: &Client,
+    host: &str,
+    request: &Request,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
+) -> Result<Outcome, Error> {
+    let observation = Observation::new(client, cancelled).with_boot_guard(guard);
     observation.check()?;
     let operation = request.operation();
     let policy = crate::policy::for_host(host)?;

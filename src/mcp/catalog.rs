@@ -1,10 +1,10 @@
-//! The v7 tool catalog: eight core tools plus optional admin, with action-based schemas.
+//! The MCP tool catalog: nine core tools plus optional admin, with action-based schemas.
 use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::Value;
 use std::sync::Arc;
 
 use super::profile::Profile;
-use super::schemas::{admin, brief, edit, exec, find, output, read, run, term, transfer};
+use super::schemas::{admin, brief, edit, exec, find, output, read, run, term, transfer, tunnel};
 
 fn annotations(
     read_only: bool,
@@ -81,7 +81,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_edit",
-            "Apply hash-guarded file mutations: write (create:true creates a new path), line/text patch, or a journaled changeset. if_hash is optional only when the local caller ledger has an observed hash; otherwise the request is refused with PRECONDITION_REQUIRED.",
+            "Apply hash-guarded file mutations: write (create:true creates a new path), line/text patch, or journaled changesets (apply, query, recover, list). if_hash is optional only when the local caller ledger has an observed hash.",
             edit(),
             annotations(false, true, false, true),
             &[
@@ -90,6 +90,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
                 "fs.changeset.apply",
                 "fs.changeset.query",
                 "fs.changeset.recover",
+                "fs.changeset.list",
             ],
             with_output_schema,
         )?);
@@ -119,31 +120,56 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
         )?);
         tools.push(tool(
             "rhost_brief",
-            "Read a host card or local diagnostics. action brief (default) summarizes the remote host; hosts reads local OpenSSH aliases; doctor probes SSH, shell and state writability; connection_status inspects the shared control master. observe returns boot identity and wait requires a changed boot.",
+            "Read a host card or local diagnostics. action brief (default) summarizes the remote host; hosts reads local OpenSSH aliases; audit reads local audit entries; doctor probes SSH, shell and state writability; connection_status inspects the shared control master; observe returns boot identity and wait requires a changed boot.",
             brief(),
             annotations(true, false, true, true),
-            &["host.brief", "hosts", "doctor", "connection.status","connection.observe","connection.wait"],
+            &[
+                "host.brief",
+                "hosts",
+                "audit",
+                "doctor",
+                "connection.status",
+                "connection.observe",
+                "connection.wait",
+            ],
             with_output_schema,
         )?);
         tools.push(tool(
             "rhost_transfer",
-            "Transfer with put, get or sync. Push publishes a working tree from local_path. Pull copies remote_rel_path from a pushed tree or Run into local_path.",
+            "Transfer with put, get, sync, mirror or batch. Push publishes a working tree from local_path. Pull copies remote_rel_path from a pushed tree or Run into local_path.",
             transfer(),
             annotations(false, true, false, true),
-            &["fs.put", "fs.get", "fs.sync", "device.push", "device.pull"],
+            &[
+                "fs.put",
+                "fs.get",
+                "fs.sync",
+                "fs.mirror",
+                "fs.batch",
+                "device.push",
+                "device.pull",
+            ],
+            with_output_schema,
+        )?);
+        tools.push(tool(
+            "rhost_tunnel",
+            "Manage dedicated port forwards: open (local, reverse or socks via ssh or helper), list active/stale local records, or close by tunnel_id.",
+            tunnel(),
+            annotations(false, true, false, true),
+            &["tunnel.open", "tunnel.list", "tunnel.close"],
             with_output_schema,
         )?);
     }
     if profile.admin() {
         tools.push(tool(
             "rhost_admin",
-            "Explicit maintenance: version, helper_prepare, metadata, state_list, state_usage, state_prune, run_prune and changeset_prune. Pruning ends retention and is not reversible.",
+            "Explicit maintenance: version, helper_prepare, metadata, connection_reset, state_list, state_usage, state_prune, run_prune and changeset_prune. Pruning ends retention and is not reversible.",
             admin(),
             annotations(false, true, false, true),
             &[
                 "version",
                 "helper.prepare",
                 "metadata",
+                "connection.reset",
                 "state.list",
                 "state.usage",
                 "state.prune",

@@ -104,19 +104,34 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                 crate::domain::BootId::new(boot.clone())
                     .map_err(|_| protocol("invalid namespace boot identity"))?;
             }
-            json!({"schema_generations":[9],"generation":generation,"remote_time_unix":now,"context":{"boot_id":if boot.is_empty(){None}else{Some(boot)}}})
+            json!({
+                "schema_generations": [9],
+                "generation": generation,
+                "remote_time_unix": now,
+                "context": {
+                    "boot_id": (!boot.is_empty()).then_some(boot),
+                },
+            })
         }
         21 | 22 => {
             let id = r.text()?;
             super::request::key(&id)?;
-            json!({"run_id":id,"decision":if kind==21{"applied"}else{"discarded"}})
+            json!({
+                "run_id": id,
+                "decision": if kind == 21 { "applied" } else { "discarded" },
+            })
         }
         20 => {
             let run = record(&mut r, true)?;
             super::autopsy::snapshot(&mut r, run)?
         }
         2 | 3 => {
-            let mut data = json!({"run":record(&mut r, mux)?,"stdout":stream(&mut r)?,"stderr":stream(&mut r)?,"stale":false});
+            let mut data = json!({
+                "run": record(&mut r, mux)?,
+                "stdout": stream(&mut r)?,
+                "stderr": stream(&mut r)?,
+                "stale": false,
+            });
             if !r.finished() {
                 let tag = r.byte()?;
                 let lazy = tag == 2;
@@ -131,7 +146,14 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                     {
                         return Err(protocol("invalid workspace statistics"));
                     }
-                    data["receipt"] = json!({"workspace":{"total_files":files,"total_bytes":bytes,"fetched_files":fetched_files,"fetched_bytes":fetched_bytes}});
+                    data["receipt"] = json!({
+                        "workspace": {
+                            "total_files": files,
+                            "total_bytes": bytes,
+                            "fetched_files": fetched_files,
+                            "fetched_bytes": fetched_bytes,
+                        },
+                    });
                 } else if tag > 1 {
                     return Err(protocol("invalid receipt type"));
                 }

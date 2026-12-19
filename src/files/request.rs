@@ -43,6 +43,8 @@ struct Write {
     parents: bool,
     #[serde(default, deserialize_with = "nonnull_mode")]
     mode: Option<String>,
+    #[serde(default, deserialize_with = "optional_number")]
+    timeout_ms: Option<u64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +53,8 @@ struct Patch {
     #[serde(default, deserialize_with = "optional_hash")]
     if_hash: Option<String>,
     edits: Vec<Edit>,
+    #[serde(default, deserialize_with = "optional_number")]
+    timeout_ms: Option<u64>,
 }
 pub(super) fn optional_number<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -96,76 +100,90 @@ pub(super) fn execute_simple(
 ) -> Result<Value, Error> {
     let result = (|| {
         let requested: Option<Read> = (operation == "fs.read").then(|| parse(raw)).transpose()?;
-        let (payload, cap, requested_path) = (|| -> Result<_, Error> {
-        let (payload, cap) = match operation {
-            "fs.read" => {
-                let p = requested.as_ref().ok_or_else(bad_answer)?;
-                path(&p.path)?;
-                read_payload(p)?
-            }
-            "fs.write" => {
-                let p: Write = parse(raw)?;
-                path(&p.path)?;
-                if let Some(ref h) = p.if_hash
-                    && !h.is_empty()
-                {
-                    hash(h)?;
+        let (payload, cap, requested_path, requested_timeout) = (|| -> Result<_, Error> {
+            let (payload, cap, requested_timeout) = match operation {
+                "fs.read" => {
+                    let p = requested.as_ref().ok_or_else(bad_answer)?;
+                    path(&p.path)?;
+                    let (payload, cap) = read_payload(p)?;
+                    (payload, cap, p.timeout_ms)
                 }
-                if p.content.len() > IMAGE_MAX_BYTES {
-                    return Err(Error::new("FILE_TOO_LARGE", "input exceeds 8 MiB"));
+                "fs.write" => {
+                    let p: Write = parse(raw)?;
+                    path(&p.path)?;
+                    if let Some(ref h) = p.if_hash
+                        && !h.is_empty()
+                    {
+                        hash(h)?;
+                    }
+                    if p.content.len() > IMAGE_MAX_BYTES {
+                        return Err(Error::new("FILE_TOO_LARGE", "input exceeds 8 MiB"));
+                    }
+                    if p.mode
+                        .as_deref()
+                        .is_some_and(|m| !super::ops::is_octal_mode(m))
+                    {
+                        return Err(Error::new("CONFIG_INVALID", "invalid octal mode"));
+                    }
+                    let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), p.create)?;
+                    let mut value = json!({
+                        "op": "write",
+                        "path": p.path,
+                        "content": crate::base64::encode(p.content.as_bytes()),
+                        "if_hash": expected,
+                        "parents": p.parents,
+                        "max_bytes": 4096,
+                    });
+                    if let Some(mode) = p.mode {
+                        value["file_mode"] = mode.into();
+                    }
+                    (value, 4096, p.timeout_ms)
                 }
-                if p.mode
-                    .as_deref()
-                    .is_some_and(|m| !super::ops::is_octal_mode(m))
-                {
-                    return Err(Error::new("CONFIG_INVALID", "invalid octal mode"));
+                "fs.patch" => {
+                    let p: Patch = parse(raw)?;
+                    path(&p.path)?;
+                    if p.edits.is_empty() {
+                        return Err(Error::new("CONFIG_INVALID", "patch requires edits"));
+                    }
+                    if let Some(ref h) = p.if_hash
+                        && !h.is_empty()
+                    {
+                        hash(h)?;
+                    }
+                    super::input::validate_edits(&p.edits)?;
+                    let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), false)?;
+                    (
+                        json!({
+                            "op": "patch",
+                            "path": p.path,
+                            "if_hash": expected,
+                            "edits": p.edits,
+                            "max_bytes": 4096,
+                        }),
+                        4096,
+                        p.timeout_ms,
+                    )
                 }
-                let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), p.create)?;
-                let mut value = json!({"op":"write","path":p.path,"content":crate::base64::encode(p.content.as_bytes()),"if_hash":expected,"parents":p.parents,"max_bytes":4096});
-                if let Some(mode) = p.mode {
-                    value["file_mode"] = mode.into();
+                _ => {
+                    return Err(Error::new(
+                        "USAGE_ERROR",
+                        "unknown structured file operation",
+                    ));
                 }
-                (value, 4096)
-            }
-            "fs.patch" => {
-                let p: Patch = parse(raw)?;
-                path(&p.path)?;
-                if p.edits.is_empty() {
-                    return Err(Error::new("CONFIG_INVALID", "patch requires edits"));
-                }
-                if let Some(ref h) = p.if_hash
-                    && !h.is_empty()
-                {
-                    hash(h)?;
-                }
-                super::input::validate_edits(&p.edits)?;
-                let expected = edit_hash(host, &p.path, p.if_hash.as_deref(), false)?;
-                (
-                    json!({"op":"patch","path":p.path,"if_hash":expected,"edits":p.edits,"max_bytes":4096}),
-                    4096,
-                )
-            }
-            _ => {
+            };
+            let requested_path = payload["path"].as_str().ok_or_else(bad_answer)?.to_string();
+            let payload =
+                serde_json::to_vec(&payload).map_err(|e| Error::new("INTERNAL", e.to_string()))?;
+            if payload.len() > 12 * 1024 * 1024 {
                 return Err(Error::new(
-                    "USAGE_ERROR",
-                    "unknown structured file operation",
+                    "FILE_TOO_LARGE",
+                    "encoded file request exceeds 12 MiB",
                 ));
             }
-        };
-        let requested_path = payload["path"].as_str().ok_or_else(bad_answer)?.to_string();
-        let payload =
-            serde_json::to_vec(&payload).map_err(|e| Error::new("INTERNAL", e.to_string()))?;
-        if payload.len() > 12 * 1024 * 1024 {
-            return Err(Error::new(
-                "FILE_TOO_LARGE",
-                "encoded file request exceeds 12 MiB",
-            ));
-        }
-        Ok((payload, cap, requested_path))
-        })().map_err(|e| e.with_recovery(crate::domain::Recovery::invalid()))?;
-        let timeout = requested
-            .as_ref()
-            .and_then(|read| read.timeout_ms)
+            Ok((payload, cap, requested_path, requested_timeout))
+        })()
+        .map_err(|e| e.with_recovery(crate::domain::Recovery::invalid()))?;
+        let timeout = requested_timeout
             .filter(|n| *n != 0)
             .unwrap_or_else(|| if operation == "fs.read" { 60000 } else { 30000 });
         let budget = requested.as_ref().map_or_else(

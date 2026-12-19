@@ -116,16 +116,17 @@ pub(super) fn environment() -> Value {
     })
 }
 pub(super) fn run() -> Value {
-    let cursor = json!({"oneOf":[int_min(0), {"const":"last"}]});
+    let s = json!({"$ref":"#/$defs/s"});
+    let cursor = json!({"$ref":"#/$defs/c"});
     let mut schema = object(
         vec![
-            ("host", nonempty()),
+            ("host", s.clone()),
             (
                 "hosts",
-                json!({"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":nonempty()}),
+                json!({"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":s}),
             ),
-            ("tree", nonempty()),
-            ("subdir", nonempty()),
+            ("tree", s.clone()),
+            ("subdir", s.clone()),
             ("wait", boolean()),
             (
                 "action",
@@ -135,25 +136,25 @@ pub(super) fn run() -> Value {
                 ]),
             ),
             ("generation", json!({"type":"string","pattern":GENERATION})),
-            ("key", json!({"type":"string","pattern":KEY})),
+            ("key", json!({"$ref":"#/$defs/k"})),
             ("expires_unix", int(1, 999_999_999_999)),
-            ("cwd", nonempty()),
+            ("cwd", s.clone()),
             ("program", program()),
             ("environment", environment()),
             ("stdin_base64", json!({"type":"string"})),
             ("wait_ms", int(0, 300_000)),
             ("deadline_ms", int(1, 604_800_000)),
-            ("lazy", nonempty()),
+            ("lazy", s.clone()),
             ("ephemeral", boolean()),
             ("egress_via_local", boolean()),
-            ("egress_allow", nonempty()),
+            ("egress_allow", s),
             ("containment", choice(&["pgid", "cgroup"])),
             (
                 "idempotency_tag",
                 json!({"type":"string","minLength":1,"maxLength":128,"pattern":PATH}),
             ),
             ("ttl_s", int(60, 86_400)),
-            ("run_id", json!({"type":"string","pattern":KEY})),
+            ("run_id", json!({"$ref":"#/$defs/k"})),
             ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
             ("stdout_since", cursor.clone()),
             ("stderr_since", cursor),
@@ -170,6 +171,7 @@ pub(super) fn run() -> Value {
             ),
             ("max_matches", int(1, 128)),
             ("context_lines", int(0, 20)),
+            ("signal", choice(&["INT", "TERM", "KILL"])),
             ("limit", int(1, 256)),
             (
                 "cursor",
@@ -179,6 +181,11 @@ pub(super) fn run() -> Value {
         ],
         &["action"],
     );
+    schema["$defs"] = json!({
+        "s": nonempty(),
+        "k": {"type":"string","pattern":KEY},
+        "c": {"oneOf":[int_min(0), {"const":"last"}]}
+    });
     schema["allOf"] = json!([
         {"if":{"properties":{"action":{"enum":["autopsy","apply","discard"]}}},"then":{"required":["run_id"]}},
         {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
@@ -246,6 +253,7 @@ pub(super) fn edit() -> Value {
                     "changeset_apply",
                     "changeset_query",
                     "changeset_recover",
+                    "changeset_list",
                 ]),
             ),
             ("path", nonempty()),
@@ -258,6 +266,7 @@ pub(super) fn edit() -> Value {
             ("parents", boolean()),
             ("create", boolean()),
             ("mode", json!({"type":"string","pattern":"^[0-7]{3,4}$"})),
+            ("timeout_ms", int(0, 9_223_372_036_854)),
             ("generation", json!({"type":"string","pattern":GENERATION})),
             ("key", json!({"type":"string","pattern":KEY})),
             ("expires_unix", int(1, 999_999_999_999)),
@@ -268,6 +277,11 @@ pub(super) fn edit() -> Value {
             ),
             ("id", json!({"type":"string","pattern":KEY})),
             ("recovery", choice(&["resume", "rollback"])),
+            ("limit", int(1, 256)),
+            (
+                "cursor",
+                json!({"type":"string","minLength":1,"maxLength":256}),
+            ),
             ("if_boot_id", boot()),
         ],
         &["host", "action"],
@@ -310,9 +324,10 @@ pub(super) fn find() -> Value {
     )
 }
 pub(super) fn term() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
     let mut schema = object(
         vec![
-            ("host", nonempty()),
+            ("host", s.clone()),
             (
                 "action",
                 choice(&["create", "list", "exec", "send", "read", "recover", "close"]),
@@ -329,9 +344,9 @@ pub(super) fn term() -> Value {
                 json!({"type":"string","minLength":1,
                     "pattern":"^[^\\u0000-\\u001f\\u007f-\\u009f]+$"}),
             ),
-            ("command", nonempty()),
+            ("command", s.clone()),
             ("max_bytes", int(4, 2_097_152)),
-            ("data", nonempty()),
+            ("data", s.clone()),
             (
                 "key",
                 choice(&[
@@ -341,17 +356,19 @@ pub(super) fn term() -> Value {
                 ]),
             ),
             ("enter", boolean()),
-            ("if_cursor", nonempty()),
-            ("if_screen", nonempty()),
-            ("if_tail_contains", nonempty()),
-            ("contains", nonempty()),
+            ("if_cursor", s.clone()),
+            ("if_screen", s.clone()),
+            ("if_tail_contains", s.clone()),
+            ("contains", s),
             ("since", json!({"oneOf":[int_min(0), {"const":"last"}]})),
             ("tail", int_min(0)),
             ("until", int_min(0)),
             ("mode", choice(&["raw", "screen"])),
+            ("if_boot_id", boot()),
         ],
         &["host", "action"],
     );
+    schema["$defs"] = json!({"s": nonempty()});
     schema["allOf"] = json!([
         {"if":{"required":["contains"]},"then":{"properties":{"action":{"const":"read"},"mode":{"const":"raw"},"since":false,"tail":false,"until":false}}},
         {"if":{"properties":{"action":{"const":"send"}}},"else":{"properties":{"if_cursor":false,"if_tail_contains":false,"if_screen":false}}}
@@ -359,64 +376,109 @@ pub(super) fn term() -> Value {
     schema
 }
 pub(super) fn brief() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
     let mut schema = object(
         vec![
-            ("host", nonempty()),
+            ("host", s.clone()),
             (
                 "action",
                 choice(&[
                     "brief",
                     "hosts",
+                    "audit",
                     "doctor",
                     "connection_status",
                     "observe",
                     "wait",
                 ]),
             ),
-            ("after_boot", nonempty()),
-            ("expect_host_key", nonempty()),
+            ("after_boot", s.clone()),
+            ("expect_host_key", s),
             ("until", choice(&["ssh", "shell", "helper"])),
             ("refresh", boolean()),
             ("max_instructions_bytes", int(0, 32768)),
             ("timeout_ms", int_min(0)),
+            ("limit", int_min(0)),
+            ("if_boot_id", boot()),
         ],
         &[],
     );
-    schema["allOf"] = json!([{"if":{"required":["action"],"properties":{"action":{"const":"wait"}}},
-        "then":{"required":["after_boot"]},"else":{"properties":{"after_boot":false,"expect_host_key":false,"until":false}}}]);
-    schema["if"] = json!({"required":["action"],"properties":{"action":{"const":"hosts"}}});
-    schema["then"] = json!({"properties":{"host":false,"refresh":false,"max_instructions_bytes":false,"timeout_ms":false}});
+    schema["$defs"] = json!({"s": nonempty()});
+    schema["allOf"] = json!([
+        {"if":{"required":["action"],"properties":{"action":{"const":"wait"}}},
+            "then":{"required":["after_boot"],"properties":{"if_boot_id":false}},
+            "else":{"properties":{"after_boot":false,"expect_host_key":false,"until":false}}},
+        {"if":{"required":["action"],"properties":{"action":{"const":"audit"}}},
+            "else":{"properties":{"limit":false}}},
+        {"if":{"required":["action"],"properties":{"action":{"const":"hosts"}}},
+            "then":{"properties":{"host":false}}}
+    ]);
+    schema["if"] =
+        json!({"required":["action"],"properties":{"action":{"enum":["hosts","audit"]}}});
+    schema["then"] = json!({"properties":{"refresh":false,"max_instructions_bytes":false,"timeout_ms":false,"if_boot_id":false}});
     schema["else"] = json!({"required":["host"]});
     schema
 }
 pub(super) fn transfer() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
     let mut schema = object(
         vec![
-            ("host", nonempty()),
-            ("action", choice(&["put", "get", "sync", "push", "pull"])),
-            ("local_path", nonempty()),
-            ("remote_rel_path", nonempty()),
-            ("name", nonempty()),
-            ("tree", nonempty()),
+            ("host", s.clone()),
+            (
+                "action",
+                choice(&["put", "get", "sync", "mirror", "batch", "push", "pull"]),
+            ),
+            ("local_path", s.clone()),
+            ("remote_rel_path", s.clone()),
+            ("name", s.clone()),
+            ("tree", s.clone()),
             ("run_id", json!({"type":"string","pattern":KEY})),
             ("generation", json!({"type":"string","pattern":GENERATION})),
-            ("excludes", json!({"type":"array","items":nonempty()})),
+            ("excludes", json!({"type":"array","items":s.clone()})),
             ("respect_gitignore", boolean()),
             ("timeout_ms", int_min(0)),
-            ("src", nonempty()),
-            ("dst", nonempty()),
+            ("src", s.clone()),
+            ("dst", s.clone()),
+            ("manifest", s),
+            ("resume", boolean()),
             ("delete", boolean()),
             ("dry_run", boolean()),
             ("checksum", boolean()),
             ("mkdir_parents", boolean()),
+            ("if_boot_id", boot()),
         ],
         &["host", "action"],
     );
+    schema["$defs"] = json!({"s": nonempty()});
     schema["allOf"] = json!([
-        {"if":{"properties":{"action":{"enum":["put","get","sync"]}}},"then":{"required":["src","dst"]}},
+        {"if":{"properties":{"action":{"enum":["put","get","sync","mirror"]}}},"then":{"required":["src","dst"]}},
+        {"if":{"properties":{"action":{"const":"batch"}}},"then":{"required":["manifest"],"properties":{"src":false,"dst":false,"local_path":false,"remote_rel_path":false}},"else":{"properties":{"manifest":false}}},
         {"if":{"properties":{"action":{"const":"push"}}},"then":{"required":["local_path"]}},
         {"if":{"properties":{"action":{"const":"pull"}}},"then":{"required":["local_path","remote_rel_path"],
             "oneOf":[{"required":["tree"],"properties":{"run_id":false,"generation":false}},{"required":["run_id"],"properties":{"tree":false}}]}}
+    ]);
+    schema
+}
+pub(super) fn tunnel() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
+    let mut schema = object(
+        vec![
+            ("action", choice(&["open", "list", "close"])),
+            ("host", s.clone()),
+            ("kind", choice(&["local", "reverse", "socks"])),
+            ("listen", s.clone()),
+            ("destination", s.clone()),
+            ("mode", choice(&["ssh", "helper"])),
+            ("allow_exposure", boolean()),
+            ("tunnel_id", s),
+            ("if_boot_id", boot()),
+        ],
+        &["action"],
+    );
+    schema["$defs"] = json!({"s": nonempty()});
+    schema["allOf"] = json!([
+        {"if":{"properties":{"action":{"const":"open"}}},"then":{"required":["host"]},"else":{"properties":{"host":false,"kind":false,"listen":false,"destination":false,"mode":false,"allow_exposure":false,"if_boot_id":false}}},
+        {"if":{"properties":{"action":{"const":"close"}}},"then":{"required":["tunnel_id"]},"else":{"properties":{"tunnel_id":false}}}
     ]);
     schema
 }
@@ -429,6 +491,7 @@ pub(super) fn admin() -> Value {
                     "version",
                     "helper_prepare",
                     "metadata",
+                    "connection_reset",
                     "state_list",
                     "state_usage",
                     "state_prune",

@@ -34,7 +34,7 @@ fn invalid_input_has_structured_not_submitted_recovery() -> Result<(), String> {
 #[test]
 fn tool_groups_filter_listing_and_invocation_and_annotate_effects() -> Result<(), String> {
     let h = Harness::open("mcp-tool-groups")?;
-    // core lists only the eight task tools and refuses admin by name.
+    // core lists only the nine task tools and refuses admin by name.
     let mut core = Mcp::open(&h)?;
     core.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     let listed = core.answer(2)?;
@@ -43,9 +43,10 @@ fn tool_groups_filter_listing_and_invocation_and_annotate_effects() -> Result<()
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 8);
+    assert_eq!(names.len(), 9);
     assert!(names.contains(&"rhost_run"));
     assert!(names.contains(&"rhost_read"));
+    assert!(names.contains(&"rhost_tunnel"));
     assert!(!names.contains(&"rhost_admin"));
     assert!(!names.contains(&"rhost_fs_write"));
     let read = tools
@@ -76,12 +77,12 @@ fn tool_groups_filter_listing_and_invocation_and_annotate_effects() -> Result<()
     admin.start(3, "rhost_run", json!({"action":"list","host":"gpu"}))?;
     assert!(admin.answer(3)?["error"].is_object());
     admin.close()?;
-    // full exposes the eight task tools plus admin.
+    // full exposes the nine task tools plus admin.
     let mut full = Mcp::open_full(&h)?;
     full.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     let listed = full.answer(2)?;
     let tools = listed["result"]["tools"].as_array().ok_or("tools")?;
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
     assert!(tools.iter().any(|tool| tool["name"] == "rhost_admin"));
     full.close()?;
     h.assert_no_remote_tool("filtered tool")

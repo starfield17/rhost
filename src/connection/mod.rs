@@ -6,7 +6,7 @@
 
 mod application;
 pub(crate) mod boot;
-pub(crate) use application::observe;
+pub(crate) use application::{observe, observe_guarded, reset_structured};
 pub(crate) use command::{BOOT_FLAGS, boot_document};
 mod command;
 mod dto;

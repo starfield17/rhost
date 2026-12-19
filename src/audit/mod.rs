@@ -8,9 +8,11 @@
 mod command;
 mod dto;
 mod record;
+mod request;
 pub mod trail;
 
 pub use command::{AUDIT_FLAGS, Audit, command, run};
+pub(crate) use request::execute;
 pub use trail::{Entry, Recorder};
 
 pub use record::{Timer, record};

@@ -37,9 +37,24 @@ pub(crate) fn execute(
     options: &Options<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Probe, Error> {
+    execute_guarded(client, options, cancelled, None)
+}
+pub(crate) fn execute_guarded(
+    client: &Client,
+    options: &Options<'_>,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
+) -> Result<Probe, Error> {
     crate::policy::for_host(options.host)?;
     Observation::new(client, cancelled).check()?;
     let timer = Timer::start("doctor", options.host);
+    if let Some(expected) = guard
+        && let Err(error) =
+            crate::remote::exec::verify_boot_id(client, options.host, expected, cancelled)
+    {
+        timer.failed(error.code);
+        return Err(error);
+    }
     let result = app::probe_observed(client, options, cancelled)
         .map_err(|e| Error::new(e.code(), e.to_string()));
     match &result {

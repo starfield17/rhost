@@ -1,12 +1,12 @@
 //! Launch-time tool surface. A profile is the only way to choose what is exposed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Profile {
-    /// Eight task tools: exec, run, read, edit, find, term, brief, transfer.
+    /// Nine task tools: exec, run, read, edit, find, term, brief, transfer, tunnel.
     #[default]
     Core,
     /// Only the local discovery and maintenance tool.
     Admin,
-    /// The eight core tools plus admin.
+    /// The nine core tools plus admin.
     Full,
 }
 

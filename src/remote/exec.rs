@@ -299,7 +299,7 @@ pub fn execute_captured(
     request: &Request<'_>,
     stdin: Option<&[u8]>,
 ) -> Result<ExecOutcome, ExecError> {
-    captured(client, command, request, stdin, None)
+    captured(client, command, request, stdin, None, None)
 }
 
 /// Request-scoped observation. Cancellation never performs foreground cleanup.
@@ -310,7 +310,54 @@ pub(crate) fn observe_captured(
     stdin: Option<&[u8]>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExecOutcome, ExecError> {
-    captured(client, command, request, stdin, Some(cancelled))
+    captured(client, command, request, stdin, Some(cancelled), None)
+}
+
+/// Request-scoped observation with an optional remote boot-identity guard.
+pub(crate) fn observe_captured_guarded(
+    client: &Client,
+    command: &str,
+    request: &Request<'_>,
+    stdin: Option<&[u8]>,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&BootId>,
+) -> Result<ExecOutcome, ExecError> {
+    captured(client, command, request, stdin, Some(cancelled), guard)
+}
+
+/// Verify that the remote host's current boot identity still matches `guard`
+/// before submitting a capability that cannot embed the shell guard directly.
+pub(crate) fn verify_boot_id(
+    client: &Client,
+    host: &str,
+    guard: &BootId,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), super::Error> {
+    let request = Request {
+        host,
+        command: "true",
+        cwd: None,
+        env: &[],
+        timeout: Some(DEFAULT_HELPER_TIMEOUT),
+        capture: Some(DIAGNOSTIC_CAPTURE),
+        fresh: false,
+    };
+    let outcome = observe_captured_guarded(client, "true", &request, None, cancelled, Some(guard))
+        .map_err(|e| {
+            super::Error::new(e.code(), e.to_string())
+                .with_recovery(crate::domain::Recovery::not_dispatched())
+        })?;
+    let run = super::RemoteRun::from_outcome(&outcome);
+    if let Some(error) = run.failure {
+        return Err(error);
+    }
+    if run.status != Some(0) {
+        return Err(super::Error::new(
+            "CONTEXT_UNAVAILABLE",
+            "remote boot identity unavailable",
+        ));
+    }
+    Ok(())
 }
 
 fn captured(
@@ -319,6 +366,7 @@ fn captured(
     request: &Request<'_>,
     stdin: Option<&[u8]>,
     cancelled: Option<&dyn Fn() -> bool>,
+    guard: Option<&BootId>,
 ) -> Result<ExecOutcome, ExecError> {
     if invalid(request) {
         return Ok(ExecOutcome::not_started(
@@ -328,10 +376,12 @@ fn captured(
         ));
     }
     let nonce = new_nonce().map_err(|error| ExecError::Internal(error.to_string()))?;
-    let script = wrap_script(&build_script(
-        &spec(command, request, &nonce),
-        Separator::Newline,
-    ));
+    let spec = spec(command, request, &nonce);
+    let body = match guard {
+        Some(expected) => build_guarded_script(&spec, Separator::Newline, expected),
+        None => build_script(&spec, Separator::Newline),
+    };
+    let script = wrap_script(&body);
     let limit = request.capture.unwrap_or(0);
     let mut stdout = crate::transport::Recorder::new(limit);
     let mut stderr = crate::transport::Recorder::new(limit);
@@ -362,6 +412,11 @@ fn captured(
         Some((body, code)) => (body.to_vec(), Some(code)),
         None => (captured.stdout.clone(), None),
     };
+    match code.filter(|_| guard.is_some()) {
+        Some(256) => return Err(ExecError::ContextUnavailable),
+        Some(257) => return Err(ExecError::ContextChanged),
+        _ => {}
+    }
     // The counters describe the wrapper's own stdout, which carries the begin and
     // completion markers; the body does not. Subtracting what the parse removed
     // keeps stdout_bytes the size of the *command's* output, so a truncation flag

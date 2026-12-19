@@ -95,7 +95,7 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
     let requests = request["properties"]["operation"]["enum"]
         .as_array()
         .ok_or("missing request operations")?;
-    assert_eq!(requests.len(), 49);
+    assert_eq!(requests.len(), 56);
     for op in requests {
         assert!(operations.contains(op), "missing result operation for {op}");
     }

@@ -24,10 +24,11 @@ pub(crate) fn execute(
     raw: &str,
     cancelled: &(dyn Fn() -> bool + Sync),
     mcp: bool,
+    guard: Option<&crate::domain::BootId>,
 ) -> Result<Value, Error> {
     match operation {
-        "device.push" => push::execute(client, host, parse(raw)?, cancelled),
-        "device.pull" => pull::execute(client, host, parse(raw)?, cancelled),
+        "device.push" => push::execute(client, host, parse(raw)?, cancelled, guard),
+        "device.pull" => pull::execute(client, host, parse(raw)?, cancelled, guard),
         _ => matrix::execute(client, parse(raw)?, cancelled, mcp),
     }
 }

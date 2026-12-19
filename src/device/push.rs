@@ -46,6 +46,7 @@ pub(super) fn execute(
     target: &str,
     push: Push,
     cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
 ) -> Result<Value, Error> {
     host(target)?;
     let name = push
@@ -81,6 +82,9 @@ pub(super) fn execute(
         &push.excludes,
         &|| budget.check(),
     )?;
+    if let Some(expected) = guard {
+        crate::remote::exec::verify_boot_id(client, target, expected, cancelled)?;
+    }
     let named = name.is_some();
     let reference = name.map_or_else(|| Reference::ByHash(tree.hash.clone()), Reference::Named);
     let base = remote.base()?;

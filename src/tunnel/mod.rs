@@ -18,12 +18,14 @@ mod master;
 mod record;
 mod relay;
 mod render;
+mod request;
 mod run;
 mod worker;
 
 pub use command::{Command, command};
 pub use dto::{tunnel, tunnel_closed, tunnels};
 pub use record::{DestinationEvidence, Fault, Kind, Mode, Status, Tunnel};
+pub(crate) use request::execute;
 pub use run::run;
 pub use worker::serve_worker;
 

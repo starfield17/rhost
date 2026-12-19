@@ -188,7 +188,7 @@ fn core_stdio_lists_eight_tools_and_returns_native_remote_images() -> Result<(),
     let tools = inventory["result"]["tools"]
         .as_array()
         .ok_or("missing tools")?;
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
     assert!(tools.iter().all(|tool| tool.get("outputSchema").is_none()));
     let call = |id, name, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
     mcp.send(call(101, "rhost_brief", json!({"host":live.host()})))?;

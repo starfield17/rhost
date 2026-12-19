@@ -6,7 +6,11 @@ pub(super) async fn admit(
     slots: Arc<Semaphore>,
     cancelled: impl std::future::Future<Output = ()>,
 ) -> Result<Option<OwnedSemaphorePermit>, tokio::sync::AcquireError> {
-    tokio::select! {biased;_=cancelled=>Ok(None),result=slots.acquire_owned()=>result.map(Some)}
+    tokio::select! {
+        biased;
+        _ = cancelled => Ok(None),
+        result = slots.acquire_owned() => result.map(Some),
+    }
 }
 struct Lane {
     slots: Arc<Semaphore>,
@@ -27,7 +31,12 @@ impl Lane {
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<Option<OwnedSemaphorePermit>, ()> {
         tokio::pin!(cancelled);
-        if tokio::select! {biased;_=&mut cancelled=>true,_=std::future::ready(())=>false} {
+        let already_cancelled = tokio::select! {
+            biased;
+            _ = &mut cancelled => true,
+            _ = std::future::ready(()) => false,
+        };
+        if already_cancelled {
             return Ok(None);
         }
         if let Ok(permit) = self.slots.clone().try_acquire_owned() {
@@ -67,8 +76,9 @@ impl Admission {
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<Option<OwnedSemaphorePermit>, ()> {
         let lane = match operation {
-            "version" | "hosts" => &self.discovery,
-            "run.signal" | "session.recover" | "session.close" => &self.control,
+            "version" | "hosts" | "audit" | "tunnel.list" => &self.discovery,
+            "run.signal" | "session.recover" | "session.close" | "connection.reset"
+            | "tunnel.close" => &self.control,
             _ => &self.ordinary,
         };
         lane.acquire(bytes, cancelled).await

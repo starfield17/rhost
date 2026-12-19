@@ -48,6 +48,7 @@ pub(super) fn execute(
     target: &str,
     pull: Pull,
     cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
 ) -> Result<Value, Error> {
     host(target)?;
     let anchor = match (pull.tree, pull.run_id, pull.generation) {
@@ -70,6 +71,9 @@ pub(super) fn execute(
         host: target,
         budget: &budget,
     };
+    if let Some(expected) = guard {
+        crate::remote::exec::verify_boot_id(client, target, expected, cancelled)?;
+    }
     let (root, hash, run) = match anchor {
         Anchor::Tree(reference) => {
             let tree = remote.resolve(&reference)?;

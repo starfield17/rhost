@@ -39,6 +39,7 @@ mod inspect_collections;
 mod mcp;
 mod mcp_admission;
 mod mcp_core_cancel;
+mod mcp_parity;
 mod native_state;
 mod policy_v7;
 mod remote_fs;

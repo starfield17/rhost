@@ -31,6 +31,7 @@ const TOOLS: &[(&str, &[&str])] = &[
             "fs.changeset.apply",
             "fs.changeset.query",
             "fs.changeset.recover",
+            "fs.changeset.list",
         ],
     ),
     ("rhost_find", &["fs.find", "fs.search"]),
@@ -51,6 +52,7 @@ const TOOLS: &[(&str, &[&str])] = &[
         &[
             "host.brief",
             "hosts",
+            "audit",
             "doctor",
             "connection.status",
             "connection.observe",
@@ -59,7 +61,19 @@ const TOOLS: &[(&str, &[&str])] = &[
     ),
     (
         "rhost_transfer",
-        &["fs.put", "fs.get", "fs.sync", "device.push", "device.pull"],
+        &[
+            "fs.put",
+            "fs.get",
+            "fs.sync",
+            "fs.mirror",
+            "fs.batch",
+            "device.push",
+            "device.pull",
+        ],
+    ),
+    (
+        "rhost_tunnel",
+        &["tunnel.open", "tunnel.list", "tunnel.close"],
     ),
     (
         "rhost_admin",
@@ -67,6 +81,7 @@ const TOOLS: &[(&str, &[&str])] = &[
             "version",
             "helper.prepare",
             "metadata",
+            "connection.reset",
             "state.list",
             "state.usage",
             "state.prune",
@@ -86,6 +101,7 @@ fn input(tool: &str) -> Value {
         "rhost_term" => schemas::term(),
         "rhost_brief" => schemas::brief(),
         "rhost_transfer" => schemas::transfer(),
+        "rhost_tunnel" => schemas::tunnel(),
         "rhost_admin" => schemas::admin(),
         other => panic!("no advertised schema for {other}"),
     }
@@ -140,6 +156,7 @@ fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
 fn tool_input_projection_preserves_target_and_parameter_refusals()
 -> Result<(), Box<dyn std::error::Error>> {
     let key = format!("1700000000-{}", "a".repeat(64));
+    let boot = "00000000-0000-0000-0000-000000000001";
     let cases: Vec<(&str, Vec<Value>, Vec<Value>)> = vec![
         (
             "rhost_exec",
@@ -158,6 +175,7 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"autopsy","run_id":key}),
                 json!({"host":"gpu","action":"apply","run_id":key}),
                 json!({"host":"gpu","action":"discard","run_id":key}),
+                json!({"host":"gpu","action":"signal","run_id":key,"signal":"TERM"}),
                 json!({"host":"gpu","action":"start","lazy":"project","wait_ms":1000,"program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"start","ephemeral":true,"cwd":"/srv/project","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"list"}),
@@ -167,6 +185,7 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu"}),
                 json!({"host":"gpu","action":"poll"}),
                 json!({"host":"gpu","action":"apply"}),
+                json!({"host":"gpu","action":"signal","run_id":key,"signal":"HUP"}),
                 json!({"host":"gpu","action":"start","lazy":"project","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"list","lazy":"project"}),
                 json!({"host":"gpu","action":"start","egress_via_local":true}),
@@ -190,7 +209,8 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
         (
             "rhost_edit",
             vec![
-                json!({"host":"gpu","action":"write","path":"/tmp/x","content":"x","create":true}),
+                json!({"host":"gpu","action":"write","path":"/tmp/x","content":"x","create":true,"timeout_ms":5000}),
+                json!({"host":"gpu","action":"changeset_list","generation":"a".repeat(32),"limit":10}),
             ],
             vec![
                 json!({"host":"gpu"}),
@@ -213,7 +233,8 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"read","session":"debug"}),
                 json!({"host":"gpu","action":"read","session":"debug","contains":">>>","timeout_ms":100}),
                 json!({"host":"gpu","action":"send","session":"debug","key":"Enter","if_cursor":"s_ab@%2@80x24:42","if_tail_contains":">>>"}),
-                json!({"host":"gpu","action":"send","session":"debug","data":"x"}),
+                json!({"host":"gpu","action":"send","session":"debug","data":"x","if_boot_id":boot}),
+                json!({"host":"gpu","action":"list","if_boot_id":boot}),
             ],
             vec![
                 json!({"host":"gpu"}),
@@ -221,36 +242,67 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"read","session":"debug","mode":"screen","contains":">>>"}),
                 json!({"host":"gpu","action":"read","session":"debug","if_cursor":"old"}),
                 json!({"host":"gpu","action":"read","session":"debug","since":"earlier"}),
+                json!({"host":"gpu","action":"list","if_boot_id":"not-a-uuid"}),
             ],
         ),
         (
             "rhost_brief",
             vec![
                 json!({"action":"hosts"}),
-                json!({"host":"gpu","action":"brief"}),
-                json!({"host":"gpu","action":"observe"}),
-                json!({"host":"gpu","action":"wait","after_boot":"00000000-0000-0000-0000-000000000001","until":"helper"}),
-                json!({"host":"gpu","action":"doctor","refresh":true}),
+                json!({"action":"audit"}),
+                json!({"action":"audit","host":"gpu","limit":10}),
+                json!({"host":"gpu","action":"brief","if_boot_id":boot}),
+                json!({"host":"gpu","action":"observe","if_boot_id":boot}),
+                json!({"host":"gpu","action":"connection_status","if_boot_id":boot}),
+                json!({"host":"gpu","action":"wait","after_boot":boot,"until":"helper"}),
+                json!({"host":"gpu","action":"doctor","refresh":true,"if_boot_id":boot}),
             ],
             vec![
                 json!({"action":"brief"}),
                 json!({"host":"gpu","action":"wait"}),
+                json!({"host":"gpu","action":"wait","after_boot":boot,"if_boot_id":boot}),
                 json!({"host":"gpu","action":"observe","until":"shell"}),
                 json!({"host":"gpu","action":"hosts"}),
                 json!({"action":"hosts","refresh":true}),
+                json!({"action":"hosts","if_boot_id":boot}),
+                json!({"action":"audit","if_boot_id":boot}),
+                json!({"action":"audit","refresh":true}),
             ],
         ),
         (
             "rhost_transfer",
             vec![
-                json!({"host":"gpu","action":"put","src":"/tmp/a","dst":"/tmp/b"}),
-                json!({"host":"gpu","action":"push","local_path":"project"}),
-                json!({"host":"gpu","action":"pull","local_path":"report","remote_rel_path":"report","tree":"project"}),
+                json!({"host":"gpu","action":"put","src":"/tmp/a","dst":"/tmp/b","resume":true,"timeout_ms":5000,"if_boot_id":boot}),
+                json!({"host":"gpu","action":"get","src":"/tmp/a","dst":"/tmp/b","resume":true,"if_boot_id":boot}),
+                json!({"host":"gpu","action":"sync","src":"/tmp/a","dst":"/tmp/b","excludes":[".git"],"if_boot_id":boot}),
+                json!({"host":"gpu","action":"mirror","src":"/tmp/a","dst":"/tmp/b","excludes":[".git"],"delete":true,"if_boot_id":boot}),
+                json!({"host":"gpu","action":"batch","manifest":"/tmp/manifest.json","timeout_ms":5000,"if_boot_id":boot}),
+                json!({"host":"gpu","action":"push","local_path":"project","if_boot_id":boot}),
+                json!({"host":"gpu","action":"pull","local_path":"report","remote_rel_path":"report","tree":"project","if_boot_id":boot}),
             ],
             vec![
                 json!({"host":"gpu","action":"put","src":"/tmp/a"}),
                 json!({"host":"gpu","action":"copy","src":"/tmp/a","dst":"/tmp/b"}),
+                json!({"host":"gpu","action":"batch","src":"/tmp/a","dst":"/tmp/b"}),
                 json!({"host":"gpu","action":"pull","local_path":"report","remote_rel_path":"report"}),
+            ],
+        ),
+        (
+            "rhost_tunnel",
+            vec![
+                json!({"action":"open","host":"gpu","kind":"local","listen":"localhost:8080","destination":"localhost:80","if_boot_id":boot}),
+                json!({"action":"open","host":"gpu","kind":"socks","listen":"localhost:1080","mode":"helper"}),
+                json!({"action":"list"}),
+                json!({"action":"close","tunnel_id":"t_0123456789abcdef0123456789abcdef"}),
+            ],
+            vec![
+                json!({"action":"open"}),
+                json!({"action":"open","host":"gpu","tunnel_id":"t_1"}),
+                json!({"action":"list","host":"gpu"}),
+                json!({"action":"list","if_boot_id":boot}),
+                json!({"action":"close"}),
+                json!({"action":"close","host":"gpu","tunnel_id":"t_1"}),
+                json!({"action":"close","tunnel_id":"t_1","if_boot_id":boot}),
             ],
         ),
         (
@@ -259,6 +311,7 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"action":"version"}),
                 json!({"host":"gpu","action":"helper_prepare"}),
                 json!({"host":"gpu","action":"metadata"}),
+                json!({"host":"gpu","action":"connection_reset","if_boot_id":boot}),
             ],
             vec![
                 json!({}),

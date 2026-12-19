@@ -220,7 +220,29 @@ pub(super) fn execute(
     let kept = out["retained_bytes"]
         .as_u64()
         .ok_or_else(|| invalid("missing retained size"))?;
-    out["coverage"] = json!({"from":delivered,"next":next,"observed_bytes":observed,"more":next<until,"omitted_before":delivered,"unavailable_after":observed-kept,"next_request":if next<until {Some(json!({"operation":"run.read","params":{"generation":p.generation,"run_id":p.run_id,"stream":p.stream,"since":next,"until":until,"max_bytes":p.max_bytes,"format":next_format}}))}else{None}});
+    let next_request = (next < until).then(|| {
+        json!({
+            "operation": "run.read",
+            "params": {
+                "generation": p.generation,
+                "run_id": p.run_id,
+                "stream": p.stream,
+                "since": next,
+                "until": until,
+                "max_bytes": p.max_bytes,
+                "format": next_format,
+            },
+        })
+    });
+    out["coverage"] = json!({
+        "from": delivered,
+        "next": next,
+        "observed_bytes": observed,
+        "more": next < until,
+        "omitted_before": delivered,
+        "unavailable_after": observed - kept,
+        "next_request": next_request,
+    });
     out.as_object_mut()
         .ok_or_else(|| invalid("stream object"))?
         .remove("content_base64");
@@ -290,7 +312,14 @@ fn search_page(
     } else {
         from + at as u64
     };
-    Ok(
-        json!({"run":data["run"],"stream":s.stream,"from":from,"next":next,"until":until,"matches":found,"more":next<until,"incomplete":data["output"]["incomplete"]}),
-    )
+    Ok(json!({
+        "run": data["run"],
+        "stream": s.stream,
+        "from": from,
+        "next": next,
+        "until": until,
+        "matches": found,
+        "more": next < until,
+        "incomplete": data["output"]["incomplete"],
+    }))
 }

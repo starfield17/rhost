@@ -25,7 +25,7 @@ mod application;
 mod condition;
 pub use condition::Guard;
 mod request;
-pub(crate) use application::execute;
+pub(crate) use application::execute_guarded;
 pub(crate) use ops::list_bounded;
 pub(crate) use request::prepare;
 pub mod command;

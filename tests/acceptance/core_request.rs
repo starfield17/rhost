@@ -108,7 +108,10 @@ fn core_invalid_parameters_and_target_policies_refuse_before_ssh() -> Result<(),
         json!({"schema_version":9,"operation":"hosts","host":"gpu","params":{}}),
         json!({"schema_version":9,"operation":"hosts","if_boot_id":null,"params":{}}),
         json!({"schema_version":9,"operation":"session.list","params":{}}),
-        json!({"schema_version":9,"operation":"session.list","host":"gpu","if_boot_id":"00000000-0000-0000-0000-000000000000","params":{}}),
+        json!({"schema_version":9,"operation":"connection.wait","host":"gpu","if_boot_id":"00000000-0000-0000-0000-000000000000","params":{"after_boot":"00000000-0000-0000-0000-000000000001"}}),
+        json!({"schema_version":9,"operation":"audit","if_boot_id":"00000000-0000-0000-0000-000000000000","params":{}}),
+        json!({"schema_version":9,"operation":"tunnel.list","if_boot_id":"00000000-0000-0000-0000-000000000000","params":{}}),
+        json!({"schema_version":9,"operation":"tunnel.close","if_boot_id":"00000000-0000-0000-0000-000000000000","params":{"tunnel_id":"t_1"}}),
     ].into_iter().enumerate() {
         let h = Harness::open(&format!("core-target-{i}"))?;
         let (_, result) = envelope_with_stdin(&h, &["request","--from","-"], raw.to_string().as_bytes())?;

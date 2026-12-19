@@ -36,6 +36,10 @@ fn execute_call(
     pool: Option<&crate::helper::mux::Pool>,
     stream: Option<&mut crate::runs::Stream<'_>>,
 ) -> Value {
+    let guard = match q.if_boot_id.map(crate::domain::BootId::new).transpose() {
+        Ok(value) => value,
+        Err(e) => return invalid(e.to_string()),
+    };
     if core::recognizes(&q.operation) {
         return match core::execute(
             client,
@@ -43,16 +47,13 @@ fn execute_call(
             q.host.as_deref().unwrap_or(""),
             q.params.get(),
             cancelled,
+            guard.as_ref(),
         ) {
             Ok(value) => value,
             Err(error) => failure(&q.operation, q.host.as_deref(), error),
         };
     }
     let host = q.host.as_deref().unwrap_or("");
-    let guard = match q.if_boot_id.map(crate::domain::BootId::new).transpose() {
-        Ok(value) => value,
-        Err(e) => return invalid(e.to_string()),
-    };
     if matches!(
         q.operation.as_str(),
         "device.push" | "device.pull" | "run.matrix"
@@ -64,6 +65,7 @@ fn execute_call(
             q.params.get(),
             cancelled,
             pool.is_some(),
+            guard.as_ref(),
         ) {
             Ok(data) if q.host.is_none() => {
                 json!({"schema_version":9,"operation":q.operation,"ok":true,"data":data,"error":null})
@@ -78,13 +80,17 @@ fn execute_call(
         return foreground::execute(client, host, q.params.get(), cancelled, guard.as_ref())
             .unwrap_or_else(|error| failure("exec", Some(host), error));
     }
-    if matches!(q.operation.as_str(), "fs.put" | "fs.get" | "fs.sync") {
+    if matches!(
+        q.operation.as_str(),
+        "fs.put" | "fs.get" | "fs.sync" | "fs.mirror" | "fs.batch"
+    ) {
         return crate::files::structured_transfer(
             client,
             host,
             &q.operation,
             q.params.get(),
             cancelled,
+            guard.as_ref(),
         )
         .unwrap_or_else(|error| failure(&q.operation, Some(host), error));
     }

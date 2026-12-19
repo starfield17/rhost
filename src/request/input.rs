@@ -59,7 +59,10 @@ fn validate(call: Call) -> Result<Call, Error> {
     if call.schema_version != 9 {
         return Err(invalid("request requires schema v9"));
     }
-    if matches!(call.operation.as_str(), "version" | "hosts" | "run.matrix") {
+    if matches!(
+        call.operation.as_str(),
+        "version" | "hosts" | "run.matrix" | "audit" | "tunnel.list" | "tunnel.close"
+    ) {
         if call.host.is_some() || call.if_boot_id.is_some() {
             return Err(invalid("this operation has no host or boot guard"));
         }
@@ -71,13 +74,7 @@ fn validate(call: Call) -> Result<Call, Error> {
         {
             return Err(invalid("remote operation requires a host"));
         }
-        if (super::core::recognizes(&call.operation)
-            || matches!(
-                call.operation.as_str(),
-                "fs.put" | "fs.get" | "fs.sync" | "device.push" | "device.pull"
-            ))
-            && call.if_boot_id.is_some()
-        {
+        if call.operation == "connection.wait" && call.if_boot_id.is_some() {
             return Err(invalid("this operation does not support a boot guard"));
         }
     }

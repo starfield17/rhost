@@ -284,9 +284,22 @@ done;
         } else {
             &arch
         };
-        Ok(
-            serde_json::json!({"protocol":1,"source_digest":digest,"os":os,"arch":arch,"capabilities":capabilities,"binary_sha256":image,"boot_id":if boot.is_empty(){None}else{Some(boot)},"limits":{"run_frame_bytes":8388608,"file_request_bytes":12582912,"file_edit_bytes":8388608,"run_stream_bytes":67108864,"run_page_bytes":1048576}}),
-        )
+        Ok(serde_json::json!({
+            "protocol": 1,
+            "source_digest": digest,
+            "os": os,
+            "arch": arch,
+            "capabilities": capabilities,
+            "binary_sha256": image,
+            "boot_id": (!boot.is_empty()).then_some(boot),
+            "limits": {
+                "run_frame_bytes": 8_388_608,
+                "file_request_bytes": 12_582_912,
+                "file_edit_bytes": 8_388_608,
+                "run_stream_bytes": 67_108_864,
+                "run_page_bytes": 1_048_576,
+            },
+        }))
     }
     pub fn call(&self, kind: u32, request: Writer, wait_ms: u32) -> Result<Vec<u8>, Error> {
         self.operation(kind, request, wait_ms).map(|(_, body)| body)

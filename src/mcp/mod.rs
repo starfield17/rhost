@@ -39,7 +39,9 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("rhost", env!("CARGO_PKG_VERSION")))
-            .with_instructions("Use the eight core tools: rhost_exec, rhost_run, rhost_read, rhost_edit, rhost_find, rhost_term, rhost_brief and rhost_transfer; rhost_admin is exposed only in the admin and full profiles. Inspect coverage and next_request before claiming completeness. Run wait and observer cancellation leave detached Runs alive. Foreground exec cancellation can stop its command; retain generation/key/payload before start. Session exec timeout may interrupt; cancel does not revoke it. Inspect completion, mutation and error.recovery before retry. Image reads return native image content plus JSON metadata. OpenSSH owns authentication and host keys.")
+            .with_instructions(
+                "Use the nine core tools: rhost_exec, rhost_run, rhost_read, rhost_edit, rhost_find, rhost_term, rhost_brief, rhost_transfer and rhost_tunnel; rhost_admin is exposed only in the admin and full profiles. Inspect coverage and next_request before claiming completeness. Run wait and observer cancellation leave detached Runs alive. Foreground exec cancellation can stop its command; retain generation/key/payload before start. Session exec timeout may interrupt; cancel does not revoke it. Inspect completion, mutation and error.recovery before retry. Image reads return native image content plus JSON metadata. OpenSSH owns authentication and host keys.",
+            )
     }
     async fn list_tools(
         &self,
@@ -146,11 +148,22 @@ pub fn run(
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let result=runtime.block_on(async {
-            let (reader,writer)=rmcp::transport::stdio_pipes();
-            let service=tokio::select!{result=server.serve((input::Input::new(reader,stopped.clone()),writer))=>result.map_err(|e|e.to_string())?,_=interruption(interrupt)=>return Ok(())};
-            let token=service.cancellation_token();
-            tokio::select!{result=service.waiting()=>result.map(|_|()).map_err(|e|e.to_string()),_=interruption(interrupt)=>{token.cancel();Ok(())}}
+        let result = runtime.block_on(async {
+            let (reader, writer) = rmcp::transport::stdio_pipes();
+            let service = tokio::select! {
+                result = server.serve((input::Input::new(reader, stopped.clone()), writer)) => {
+                    result.map_err(|e| e.to_string())?
+                }
+                _ = interruption(interrupt) => return Ok(()),
+            };
+            let token = service.cancellation_token();
+            tokio::select! {
+                result = service.waiting() => result.map(|_| ()).map_err(|e| e.to_string()),
+                _ = interruption(interrupt) => {
+                    token.cancel();
+                    Ok(())
+                }
+            }
         });
         stopped.store(true, Ordering::SeqCst);
         runtime.shutdown_timeout(Duration::from_secs(2));

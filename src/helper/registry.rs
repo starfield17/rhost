@@ -100,7 +100,18 @@ pub fn validate(operation: &str, raw: &str) -> Result<Value, Error> {
     let mut q = match operation {
         "run.list" | "fs.changeset.list" => {
             let p: Page = parse(raw)?;
-            json!({"op":"state.list","generation":p.generation,"kind":if operation == "run.list" {Kind::Runs} else {Kind::Changesets},"limit":p.limit.unwrap_or(64),"cursor":p.cursor})
+            let kind = if operation == "run.list" {
+                Kind::Runs
+            } else {
+                Kind::Changesets
+            };
+            json!({
+                "op": "state.list",
+                "generation": p.generation,
+                "kind": kind,
+                "limit": p.limit.unwrap_or(64),
+                "cursor": p.cursor,
+            })
         }
         "state.list" => {
             let p: Listing = parse(raw)?;

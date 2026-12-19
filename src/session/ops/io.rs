@@ -261,7 +261,12 @@ pub(in crate::session) fn read_observed_until(
         max_bytes,
     );
     if let Some(end) = until {
-        script=script.replace("size=$((size))\n",&format!("size=$((size))\n[ {end} -le \"$size\" ] || {{ echo RHOST_ERR=protocol; exit 0; }}\nsize={end}\n"));
+        script = script.replace(
+            "size=$((size))\n",
+            &format!(
+                "size=$((size))\n[ {end} -le \"$size\" ] || {{ echo RHOST_ERR=protocol; exit 0; }}\nsize={end}\n"
+            ),
+        );
     }
     let stdout = run_helper(observation, host, &script, timeout, FIELD_CAPTURE)?;
     raw_page(&stdout, host, reference, canonical, None)

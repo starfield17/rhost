@@ -60,11 +60,25 @@ impl Live {
     }
 }
 
-fn live(client: &Client, host: &str, cancelled: &dyn Fn() -> bool) -> Result<Live, Error> {
+fn live(
+    client: &Client,
+    host: &str,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
+) -> Result<Live, Error> {
     let data =
-        match crate::runs::execute_params(client, host, "metadata", "{}", cancelled, None, None) {
+        match crate::runs::execute_params(client, host, "metadata", "{}", cancelled, guard, None) {
             Ok(data) => data,
-            Err(error) if helper_unavailable(error.code) => return Ok(Live::unavailable()),
+            Err(error) if guard.is_none() && helper_unavailable(error.code) => {
+                return Ok(Live::unavailable());
+            }
+            Err(error)
+                if guard.is_some()
+                    && !matches!(error.code, "CONTEXT_CHANGED" | "CONTEXT_UNAVAILABLE")
+                    && helper_unavailable(error.code) =>
+            {
+                return Ok(Live::unavailable());
+            }
             Err(error) => return Err(error),
         };
     Ok(Live {
@@ -106,6 +120,16 @@ pub(crate) fn execute(
     raw: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, Error> {
+    execute_guarded(client, host, raw, cancelled, None)
+}
+
+pub(crate) fn execute_guarded(
+    client: &Client,
+    host: &str,
+    raw: &str,
+    cancelled: &dyn Fn() -> bool,
+    guard: Option<&crate::domain::BootId>,
+) -> Result<Value, Error> {
     let params: Params = serde_json::from_str(raw)
         .map_err(|error| invalid(format!("invalid brief parameters: {error}")))?;
     let limit = params.max_instructions_bytes as usize;
@@ -125,8 +149,25 @@ pub(crate) fn execute(
         instructions,
         cached: reuse,
     } = probe::observe(client, host, limit, cached.as_ref(), cancelled)?;
-    let live = live(client, host, cancelled)?;
     let probed_boot = valid_boot(facts.boot_id.as_deref());
+    if let Some(expected) = guard {
+        match probed_boot.as_deref() {
+            None => {
+                return Err(
+                    Error::new("CONTEXT_UNAVAILABLE", "remote boot identity unavailable")
+                        .with_recovery(crate::domain::Recovery::not_dispatched()),
+                );
+            }
+            Some(seen) if seen != expected.as_str() => {
+                return Err(
+                    Error::new("CONTEXT_CHANGED", "remote boot identity changed")
+                        .with_recovery(crate::domain::Recovery::not_dispatched()),
+                );
+            }
+            _ => {}
+        }
+    }
+    let live = live(client, host, cancelled, guard)?;
     let helper_boot = valid_boot(live.boot_id.as_deref());
     if let (Some(probed), Some(helper)) = (&probed_boot, &helper_boot)
         && probed != helper

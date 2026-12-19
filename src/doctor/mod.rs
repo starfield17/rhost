@@ -7,7 +7,7 @@
 
 mod app;
 mod application;
-pub(crate) use application::{execute, prepare};
+pub(crate) use application::{execute, execute_guarded, prepare};
 mod command;
 mod dto;
 mod run;

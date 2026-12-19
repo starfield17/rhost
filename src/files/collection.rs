@@ -281,7 +281,15 @@ pub(super) fn execute(
                 }
             }
         }
-        let mut q = json!({"op":if find {"find"}else{"search"},"root":p.root,"glob":p.glob,"exclude_dirs":excludes,"collection_ttl_seconds":p.collection_ttl_seconds,"max_results":p.max_results,"max_bytes":p.max_bytes});
+        let mut q = json!({
+            "op": if find { "find" } else { "search" },
+            "root": p.root,
+            "glob": p.glob,
+            "exclude_dirs": excludes,
+            "collection_ttl_seconds": p.collection_ttl_seconds,
+            "max_results": p.max_results,
+            "max_bytes": p.max_bytes,
+        });
         if !find {
             q["max_matches"] = p.max_matches.into();
         }
@@ -329,9 +337,15 @@ pub(super) fn execute(
             for file in &mut r.items {
                 for row in &mut file.matches {
                     if row.truncated {
-                        row.next_request = Some(
-                            json!({"operation":"fs.read","params":{"path":file.path,"offset_bytes":row.offset_bytes,"if_hash":file.sha256,"max_bytes":8192}}),
-                        );
+                        row.next_request = Some(json!({
+                            "operation": "fs.read",
+                            "params": {
+                                "path": file.path,
+                                "offset_bytes": row.offset_bytes,
+                                "if_hash": file.sha256,
+                                "max_bytes": 8192,
+                            },
+                        }));
                     }
                 }
             }

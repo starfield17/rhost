@@ -97,20 +97,52 @@ fn prepare(operation: &str, raw: &str) -> Result<(Value, String, String), Error>
         let mut changes = Vec::new();
         let mut bytes = 0usize;
         for change in p.changes {
-            changes.push(match change {
-            Change::Write{path,content,if_hash,mode}=>{
-                super::backend::validate_remote_path(&path).map_err(|_| invalid())?;
-                if !if_hash.is_empty(){crate::domain::Sha256::new(if_hash.clone()).map_err(|_|invalid())?;}
-                bytes=bytes.saturating_add(content.len());
-                if mode.as_deref().is_some_and(|s|!super::ops::is_octal_mode(s)){return Err(invalid());}
-                let mut v=json!({"op":"write","path":path,"content":crate::base64::encode(content.as_bytes()),"if_hash":if_hash});
-                if let Some(mode)=mode{v["file_mode"]=mode.into();}v
-            }
-            Change::Patch{path,if_hash,edits}=>{
-                super::backend::validate_remote_path(&path).map_err(|_| invalid())?;crate::domain::Sha256::new(if_hash.clone()).map_err(|_|invalid())?;super::input::validate_edits(&edits)?;
-                json!({"op":"patch","path":path,"if_hash":if_hash,"edits":edits})
-            }
-        });
+            let entry = match change {
+                Change::Write {
+                    path,
+                    content,
+                    if_hash,
+                    mode,
+                } => {
+                    super::backend::validate_remote_path(&path).map_err(|_| invalid())?;
+                    if !if_hash.is_empty() {
+                        crate::domain::Sha256::new(if_hash.clone()).map_err(|_| invalid())?;
+                    }
+                    bytes = bytes.saturating_add(content.len());
+                    if mode
+                        .as_deref()
+                        .is_some_and(|s| !super::ops::is_octal_mode(s))
+                    {
+                        return Err(invalid());
+                    }
+                    let mut v = json!({
+                        "op": "write",
+                        "path": path,
+                        "content": crate::base64::encode(content.as_bytes()),
+                        "if_hash": if_hash,
+                    });
+                    if let Some(mode) = mode {
+                        v["file_mode"] = mode.into();
+                    }
+                    v
+                }
+                Change::Patch {
+                    path,
+                    if_hash,
+                    edits,
+                } => {
+                    super::backend::validate_remote_path(&path).map_err(|_| invalid())?;
+                    crate::domain::Sha256::new(if_hash.clone()).map_err(|_| invalid())?;
+                    super::input::validate_edits(&edits)?;
+                    json!({
+                        "op": "patch",
+                        "path": path,
+                        "if_hash": if_hash,
+                        "edits": edits,
+                    })
+                }
+            };
+            changes.push(entry);
         }
         if bytes > 8 * 1024 * 1024 {
             return Err(Error::new(

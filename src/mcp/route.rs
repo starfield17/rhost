@@ -49,6 +49,7 @@ pub(super) fn route(tool: &str, arguments: Value) -> Result<Routed, String> {
         "rhost_term" => term(&mut fields),
         "rhost_brief" => brief::brief(&mut fields),
         "rhost_transfer" => transfer::route(&mut fields),
+        "rhost_tunnel" => tunnel(&mut fields),
         "rhost_admin" => admin(&mut fields),
         _ => Err(format!("unknown tool {tool}")),
     }
@@ -200,7 +201,8 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
         }
         _ => {
             return Err(
-                "action must be start, matrix, wait, watch, read, search, signal, or list".into(),
+                "action must be start, matrix, wait, watch, read, search, autopsy, signal, apply, discard, or list"
+                    .into(),
             );
         }
     };
@@ -267,7 +269,14 @@ fn edit(fields: &mut Fields) -> Result<Routed, String> {
             }
             fields.take_into(
                 &mut params,
-                &["content", "if_hash", "create", "parents", "mode"],
+                &[
+                    "content",
+                    "if_hash",
+                    "create",
+                    "parents",
+                    "mode",
+                    "timeout_ms",
+                ],
             );
             "fs.write"
         }
@@ -275,7 +284,7 @@ fn edit(fields: &mut Fields) -> Result<Routed, String> {
             if let Some(path) = fields.string("path")? {
                 params.insert("path".into(), path.into());
             }
-            fields.take_into(&mut params, &["if_hash", "edits"]);
+            fields.take_into(&mut params, &["if_hash", "edits", "timeout_ms"]);
             "fs.patch"
         }
         "changeset_apply" => {
@@ -295,9 +304,13 @@ fn edit(fields: &mut Fields) -> Result<Routed, String> {
             params.insert("action".into(), recovery.into());
             "fs.changeset.recover"
         }
+        "changeset_list" => {
+            fields.take_into(&mut params, &["generation", "limit", "cursor"]);
+            "fs.changeset.list"
+        }
         _ => {
             return Err(
-                "action must be patch, write, changeset_apply, changeset_query, or changeset_recover"
+                "action must be patch, write, changeset_apply, changeset_query, changeset_recover, or changeset_list"
                     .into(),
             );
         }
@@ -358,6 +371,7 @@ fn find(fields: &mut Fields) -> Result<Routed, String> {
 fn term(fields: &mut Fields) -> Result<Routed, String> {
     let action = fields.required_string("action")?;
     let host = fields.required_string("host")?;
+    let boot = fields.string("if_boot_id")?;
     let mut params = Map::new();
     let operation = match action.as_str() {
         "create" => {
@@ -419,7 +433,34 @@ fn term(fields: &mut Fields) -> Result<Routed, String> {
         }
     };
     fields.finish()?;
-    Ok(targeted(operation, host, params, None))
+    Ok(targeted(operation, host, params, boot))
+}
+
+fn tunnel(fields: &mut Fields) -> Result<Routed, String> {
+    let action = fields.required_string("action")?;
+    let mut params = Map::new();
+    match action.as_str() {
+        "open" => {
+            let host = fields.required_string("host")?;
+            let boot = fields.string("if_boot_id")?;
+            fields.take_into(
+                &mut params,
+                &["kind", "listen", "destination", "mode", "allow_exposure"],
+            );
+            fields.finish()?;
+            Ok(targeted("tunnel.open", host, params, boot))
+        }
+        "list" => {
+            fields.finish()?;
+            Ok(local("tunnel.list", params))
+        }
+        "close" => {
+            fields.take_into(&mut params, &["tunnel_id"]);
+            fields.finish()?;
+            Ok(local("tunnel.close", params))
+        }
+        _ => Err("action must be open, list, or close".into()),
+    }
 }
 
 fn admin(fields: &mut Fields) -> Result<Routed, String> {
@@ -434,6 +475,7 @@ fn admin(fields: &mut Fields) -> Result<Routed, String> {
     let operation = match action.as_str() {
         "helper_prepare" => "helper.prepare",
         "metadata" => "metadata",
+        "connection_reset" => "connection.reset",
         "state_list" => {
             fields.take_into(&mut params, &["generation", "kind", "limit", "cursor"]);
             "state.list"
@@ -456,7 +498,7 @@ fn admin(fields: &mut Fields) -> Result<Routed, String> {
         }
         _ => {
             return Err(
-                "action must be version, helper_prepare, metadata, state_list, state_usage, state_prune, run_prune, or changeset_prune"
+                "action must be version, helper_prepare, metadata, connection_reset, state_list, state_usage, state_prune, run_prune, or changeset_prune"
                     .into(),
             );
         }

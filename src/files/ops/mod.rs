@@ -21,6 +21,7 @@ mod sync;
 mod transfer;
 
 pub use batch::batch;
+pub(crate) use batch::read_manifest;
 pub use edit::{patch, read, write};
 pub use sync::{mirror, sync};
 pub use transfer::{get, put};

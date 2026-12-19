@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 /// A manifest entry: what to copy, and whether it takes the verified route.
 pub(crate) struct ManifestEntry {
-    operation: &'static str,
-    source: String,
-    destination: String,
+    pub(crate) operation: &'static str,
+    pub(crate) source: String,
+    pub(crate) destination: String,
     resume: bool,
     checksum: bool,
 }

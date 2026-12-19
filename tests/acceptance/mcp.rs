@@ -118,7 +118,7 @@ fn mcp_lists_typed_tools_and_returns_the_same_file_envelope() -> Result<(), Stri
     let tools = listed["result"]["tools"]
         .as_array()
         .ok_or("tools missing")?;
-    // The default core profile is the eight task tools, with no legacy
+    // The default core profile is the nine task tools, with no legacy
     // fragmented names and no output schemas in the listing.
     let names: Vec<&str> = tools
         .iter()
@@ -135,6 +135,7 @@ fn mcp_lists_typed_tools_and_returns_the_same_file_envelope() -> Result<(), Stri
             "rhost_term",
             "rhost_brief",
             "rhost_transfer",
+            "rhost_tunnel",
         ]
     );
     assert!(tools.iter().all(|tool| tool.get("outputSchema").is_none()));
@@ -259,6 +260,32 @@ exec /bin/bash"#,
     harness.stub("ssh", &observed)?;
     let started=m.call(3,"rhost_run",json!({"action":"start","host":"gpu","generation":generation,"key":key,"expires_unix":expiry,"cwd":"/","program":{"argv":["/bin/sleep","30"]},"environment":{"inherit":false,"values":{}}}))?;
     assert_eq!(started["ok"], true, "{started}");
+    // Wait until the detached monitor finishes transitioning accepted/starting -> running
+    // so downstream callers observing status after EOF never race startup.
+    let mut status = started["data"]["run"]["status"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let ready_deadline = Instant::now() + Duration::from_secs(5);
+    let mut poll_id = 4u64;
+    while status != "running" {
+        if Instant::now() >= ready_deadline {
+            return Err(format!(
+                "started run did not reach running state (last: {status})"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let observed = m.call(
+            poll_id,
+            "rhost_run",
+            json!({"action":"watch","host":"gpu","generation":generation,"run_id":key,"wait_ms":0}),
+        )?;
+        poll_id += 1;
+        status = observed["data"]["run"]["status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+    }
     let submitted = || {
         let bytes = std::fs::read(&wire).unwrap_or_default();
         let mut remaining = bytes.as_slice();
@@ -280,7 +307,9 @@ exec /bin/bash"#,
         }
         polls.len()
     };
-    for id in 10..26 {
+    let baseline = submitted();
+    let start_id = poll_id.max(100);
+    for id in start_id..start_id + 16 {
         m.start(
             id,
             "rhost_run",
@@ -288,7 +317,7 @@ exec /bin/bash"#,
         )?;
     }
     let deadline = Instant::now() + Duration::from_secs(10);
-    while submitted() < 16 {
+    while submitted().saturating_sub(baseline) < 16 {
         if Instant::now() >= deadline {
             return Err("16 observations did not reach SSH".into());
         }
@@ -367,7 +396,7 @@ fn a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns() -> Result
     m.send(json!({"jsonrpc":"2.0","id":40,"method":"tools/list"}))?;
     assert!(m.answer(40)?["result"]["tools"].is_array());
     assert!(!target.exists());
-    for id in 10..26 {
+    for id in 100..116 {
         m.send(
             json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}}),
         )?;
