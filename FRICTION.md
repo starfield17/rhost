@@ -30,26 +30,7 @@ Format:
 
 ## Open
 
-## 2026-09-16 — session live test timed out once under a full serial run
-
-- Constraint: a live test that fails once must be recorded without weakening it
-  (docs/MAINTENANCE.md#regression-memory-and-flaky-tests), and live suites are
-  required manual pre-release verification.
-- What happened: on the v4.4.1 pre-release `make test-live-all`,
-  `session::raw_send_exit_status_unknown_target_and_recovery_are_explicit` timed
-  out on `sh -c 'exit 4'` with `REMOTE_COMMAND_TIMEOUT`, on a real remote Linux
-  host over SSH. The same test passed in isolation, and a full re-run of
-  `test-live-all` passed 23/23. Repeated local disposable-SSH runs of the same
-  live test and cold-vs-warm pane benchmarks (5 sessions x 4 execs + 120
-  back-to-back real-tmux execs) all passed in ~0.3–0.7s with zero timeouts.
-- Current workaround: none; the live test and budgets remain unchanged. Session
-  helper scripts now harden cold-pane/post-exec prompt settle, split-write
-  marker waits, `LC_ALL=C` byte scanning, and a final post-loop deadline check,
-  with local deterministic regression coverage.
-- Proposed resolution: hardware/remote-only verification remains open — rerun
-  `make test-live-session` repeatedly against a real remote Linux host over SSH
-  (`RHOST_TEST_HOST`) to confirm closure or capture remote process evidence if
-  it recurs.
+*(None.)*
 
 
 An entry appears here only when one of the three triggers above actually
