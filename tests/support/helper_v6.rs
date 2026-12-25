@@ -295,6 +295,37 @@ fn cgroup_unavailable_refuses_before_exec() -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
+fn cgroup_limits_without_cgroup_flag_are_refused_by_protocol()
+-> Result<(), Box<dyn std::error::Error>> {
+    let state = Sandbox::new();
+    let g = state.prepare();
+    let mut channel = Mux::open(&state, None)?;
+    // Flag bit 5 (memory_max) without bit 0 (cgroup) must be refused with PROTOCOL_ERROR.
+    let (id, expiry) = key();
+    let mut bad = start(&g, &id, expiry, "exit 0", 0, 0);
+    bad.push(0x20);
+    bad.extend(16_777_216u64.to_be_bytes());
+    channel.write(&frame(1, 2, &bad))?;
+    let (_, _, reply) = channel.get()?;
+    let mut r = Reader(&reply);
+    assert_eq!(r.byte(), 1);
+    assert_eq!(r.text(), "PROTOCOL_ERROR");
+
+    // Zero memory_max with cgroup bit set must also be refused with PROTOCOL_ERROR.
+    let (id2, expiry2) = key();
+    let mut zero = start(&g, &id2, expiry2, "exit 0", 0, 0);
+    zero.push(0x21);
+    zero.extend(0u64.to_be_bytes());
+    channel.write(&frame(2, 2, &zero))?;
+    let (_, _, reply2) = channel.get()?;
+    let mut r2 = Reader(&reply2);
+    assert_eq!(r2.byte(), 1);
+    assert_eq!(r2.text(), "PROTOCOL_ERROR");
+    channel.disconnect()?;
+    Ok(())
+}
+
+#[test]
 fn a_missing_worker_reply_is_scoped_to_its_request() -> Result<(), Box<dyn std::error::Error>> {
     let state = Sandbox::new();
     state.prepare();

@@ -8,10 +8,10 @@ pub(super) fn resources(r: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     if mask == 0 {
         return Ok(None);
     } // Pre-metrics durable Run
-    if mask > 511 || mask & 7 != 7 {
+    if mask > 4095 || mask & 7 != 7 {
         return Err(protocol("invalid resource mask"));
     }
-    let mut values = [None; 9];
+    let mut values = [None; 12];
     for (bit, slot) in values.iter_mut().enumerate() {
         if mask & (1 << bit) != 0 {
             *slot = Some(r.long()?);
@@ -22,16 +22,28 @@ pub(super) fn resources(r: &mut Reader<'_>) -> Result<Option<Value>, Error> {
         system,
         rss,
         peak,
-        oom,
+        oom_kill,
         high,
         usage,
         cpu_user,
         cpu_system,
+        oom,
+        nr_throttled,
+        throttled_usec,
     ] = values;
+    let oom_killed = oom_kill.is_some_and(|n| n > 0);
     Ok(Some(json!({
         "rusage":{"user_usec":user,"system_usec":system,"max_rss_kib":rss},
-        "memory_peak_bytes":peak,"memory_events":{"oom_kill":oom,"high":high},
-        "cpu_stat":{"usage_usec":usage,"user_usec":cpu_user,"system_usec":cpu_system}
+        "memory_peak_bytes":peak,
+        "memory_events":{"oom":oom,"oom_kill":oom_kill,"high":high},
+        "cpu_stat":{
+            "usage_usec":usage,
+            "user_usec":cpu_user,
+            "system_usec":cpu_system,
+            "nr_throttled":nr_throttled,
+            "throttled_usec":throttled_usec
+        },
+        "oom_killed":oom_killed
     })))
 }
 

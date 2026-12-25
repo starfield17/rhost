@@ -89,6 +89,7 @@ impl Start {
             ("cwd", json!("~")),
             ("environment", json!({"inherit":true,"values":{}})),
             ("containment", json!("pgid")),
+            ("network", json!("inherit")),
             ("stdin_base64", json!("")),
         ] {
             if !fields.contains_key(name) {
@@ -104,6 +105,10 @@ impl Start {
             "environment",
             "deadline_ms",
             "containment",
+            "network",
+            "memory_max_bytes",
+            "cpu_max_percent",
+            "pids_max",
             "lazy",
             "ephemeral",
             "egress_via_local",

@@ -101,8 +101,21 @@ By default, `--containment pgid` manages the child's process group (descendants 
 On Linux with an operator-delegated cgroup v2 subtree, pass `--containment cgroup` (JSON `"containment": "cgroup"`) and set `RHOST_CGROUP_ROOT` to the absolute remote subtree path (either in the helper environment or your local invocation):
 
 - The SSH account needs permission to create the Run leaf, move the child into it, and write `cgroup.kill`. Otherwise execution refuses up front with `CONTAINMENT_UNAVAILABLE`.
+- Optional cgroup v2 limits require `--containment cgroup` (otherwise refused before SSH with `CONFIG_INVALID`):
+  - `--memory-max <bytes-or-size>` (JSON `memory_max_bytes`, e.g. `64M`, `64MiB`, `67108864`): writes `memory.max` (and sets `memory.swap.max` to `0` when present).
+  - `--cpu-max <percent-or-quota>` (JSON `cpu_max_percent` `1..=100000`, e.g. `50%`, `200%`, or `"50000 100000"`): writes `cpu.max` as `<N*1000> 100000`.
+  - `--pids-max <int>` (JSON `pids_max` `1..=4194304`): writes `pids.max`.
+- If any requested controller is not delegated or cannot be applied to the leaf, execution refuses before exec with `CONTAINMENT_UNAVAILABLE`—limits are never silently ignored.
 - `data.run.containment` reports the active mode; `data.run.containment_populated` reports last observed membership (boolean or `null`).
 - `INT` and `TERM` signal the live leader's process group; `KILL` and remote `--deadline` escalation kill the whole cgroup leaf (the monitor stays outside the leaf).
+
+## Unprivileged network isolation
+
+Pass `--network none` (JSON `"network": "none"`; default `"inherit"`) to isolate a Linux Run in an unprivileged user + network namespace (`CLONE_NEWUSER` + `CLONE_NEWNET`) with only a private loopback interface and zero external or host-loopback routes:
+
+- Works with `--ephemeral`, `--containment cgroup` (and resource limits), and `--egress-via-local`.
+- When combined with `--egress-via-local --egress-allow <host:port>`, the helper bridges a private loopback listener inside the isolated namespace to the RH02 host egress proxy—direct connections fail with `ENETUNREACH`/`ECONNREFUSED`, so tools cannot bypass `egress_allow`.
+- Non-Linux hosts or Linux hosts where unprivileged user/network namespaces are disabled refuse before execution with `UNSUPPORTED` and never fall back to host networking.
 
 ## Environment and reproducibility
 
@@ -137,7 +150,7 @@ rhost run prune gpu --generation '<generation>' --json
 
 `rhost run autopsy gpu "$run_id" --json` samples Linux process membership, parent IDs, resident memory, wait channels and pipe or socket descriptors. Match `data.live.links[].peer_pids` against `data.live.processes[].pid`. TCP addresses use kernel hexadecimal notation. Open descriptors identify possible peers. The snapshot cannot prove a particular blocking syscall. It covers at most 128 processes and 512 descriptors. Check `partial` for limits or inaccessible entries. PGID sampling excludes descendants that left the group.
 
-After leader exit, `live` is null. `data.run.resources.rusage` records CPU microseconds and peak RSS in KiB. Delegated cgroup Runs also report available `memory_peak_bytes`, `memory_events.oom_kill`, `memory_events.high` and `cpu_stat` at leader exit. Unavailable counters are null. A signal alone cannot establish an OOM kill.
+After leader exit, `live` is null. `data.run.resources.rusage` records CPU microseconds and peak RSS in KiB. Delegated cgroup Runs also report available `memory_peak_bytes`, `memory_events` (`oom`, `oom_kill`, `high`), and `cpu_stat` (`usage_usec`, `user_usec`, `system_usec`, `nr_throttled`, `throttled_usec`) at leader exit. Unavailable counters are null. `data.run.resources.oom_killed` is `true` only when cgroup `memory.events` recorded `oom_kill > 0`, distinguishing kernel OOM killer termination from ordinary `SIGKILL` (a signal alone never sets `oom_killed`).
 
 ## Waited local egress
 

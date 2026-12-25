@@ -39,7 +39,41 @@ int rh_cgroup_parent(rh_cgroup *group) {
 #endif
 }
 
-int rh_cgroup_prepare(rh_cgroup *group) {
+static int write_once(int fd, const char *value, size_t count) {
+    ssize_t n;
+    do {
+        n = write(fd, value, count);
+    } while (n < 0 && errno == EINTR);
+    return n == (ssize_t)count;
+}
+
+#ifdef __linux__
+static void enable_controller(int parent, const char *controller) {
+    int fd = openat(parent, "cgroup.subtree_control", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    char text[32];
+    int n = snprintf(text, sizeof text, "+%s", controller);
+    if (n > 0 && (size_t)n < sizeof text)
+        (void)write_once(fd, text, (size_t)n);
+    close(fd);
+}
+
+static int apply_limit(const rh_cgroup *group, const char *controller, const char *file, const char *value) {
+    int fd = openat(group->leaf, file, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT) {
+        enable_controller(group->parent, controller);
+        fd = openat(group->leaf, file, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (fd < 0)
+        return 0;
+    int ok = write_once(fd, value, strlen(value));
+    close(fd);
+    return ok;
+}
+#endif
+
+int rh_cgroup_prepare(rh_cgroup *group, const rh_cgroup_limits *limits) {
 #ifdef __linux__
     char name[40] = "rhost-";
     if (!rh_random(name + 6, 16) || mkdirat(group->parent, name, 0700) < 0)
@@ -53,21 +87,38 @@ int rh_cgroup_prepare(rh_cgroup *group) {
     group->kill = openat(group->leaf, "cgroup.kill", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
     if (group->procs < 0 || group->events < 0 || group->kill < 0 || rh_cgroup_population(group) != 1)
         goto fail;
+    if (limits) {
+        char buf[64];
+        if (limits->memory_max) {
+            int n = snprintf(buf, sizeof buf, "%llu", (unsigned long long)limits->memory_max);
+            if (n <= 0 || (size_t)n >= sizeof buf || !apply_limit(group, "memory", "memory.max", buf))
+                goto fail;
+            int swap = openat(group->leaf, "memory.swap.max", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (swap >= 0) {
+                (void)write_once(swap, "0", 1);
+                close(swap);
+            }
+        }
+        if (limits->cpu_max_percent) {
+            unsigned long long quota = (unsigned long long)limits->cpu_max_percent * 1000ULL;
+            int n = snprintf(buf, sizeof buf, "%llu 100000", quota);
+            if (n <= 0 || (size_t)n >= sizeof buf || !apply_limit(group, "cpu", "cpu.max", buf))
+                goto fail;
+        }
+        if (limits->pids_max) {
+            int n = snprintf(buf, sizeof buf, "%llu", (unsigned long long)limits->pids_max);
+            if (n <= 0 || (size_t)n >= sizeof buf || !apply_limit(group, "pids", "pids.max", buf))
+                goto fail;
+        }
+    }
     return 1;
 fail:
     rh_cgroup_close(group, 1);
 #else
     (void)group;
+    (void)limits;
 #endif
     return 0;
-}
-
-static int write_once(int fd, const char *value, size_t count) {
-    ssize_t n;
-    do {
-        n = write(fd, value, count);
-    } while (n < 0 && errno == EINTR);
-    return n == (ssize_t)count;
 }
 
 int rh_cgroup_attach(rh_cgroup *group, pid_t child) {
@@ -119,19 +170,30 @@ static void metric_file(const rh_cgroup *group, rh_status *s, const char *name) 
             if (sscanf(line, "%llu", &value) != 1)
                 continue;
             index = RH_PEAK;
-        } else {
+        } else if (!strcmp(name, "memory.events")) {
             if (sscanf(line, "%63s %llu", key, &value) != 2)
                 continue;
-            if (!strcmp(key, "oom_kill"))
+            if (!strcmp(key, "oom"))
+                index = RH_OOM_EVENT;
+            else if (!strcmp(key, "oom_kill"))
                 index = RH_OOM;
             else if (!strcmp(key, "high"))
                 index = RH_HIGH;
-            else if (!strcmp(key, "usage_usec"))
+            else
+                continue;
+        } else {
+            if (sscanf(line, "%63s %llu", key, &value) != 2)
+                continue;
+            if (!strcmp(key, "usage_usec"))
                 index = RH_CPU;
             else if (!strcmp(key, "user_usec"))
                 index = RH_CPU_USER;
             else if (!strcmp(key, "system_usec"))
                 index = RH_CPU_SYSTEM;
+            else if (!strcmp(key, "nr_throttled"))
+                index = RH_CPU_THROTTLED;
+            else if (!strcmp(key, "throttled_usec"))
+                index = RH_CPU_THROTTLED_USEC;
             else
                 continue;
         }

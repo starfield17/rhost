@@ -20,6 +20,14 @@ pub(super) struct Matrix {
     #[serde(default, deserialize_with = "present")]
     containment: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    network: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    memory_max_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    cpu_max_percent: Option<u32>,
+    #[serde(default, deserialize_with = "present")]
+    pids_max: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
     idempotency_tag: Option<String>,
     #[serde(default, deserialize_with = "present")]
     ttl_s: Option<u64>,
@@ -162,6 +170,10 @@ pub(super) fn execute(
         ("environment", matrix.environment),
         ("deadline_ms", matrix.deadline_ms.map(Value::from)),
         ("containment", matrix.containment.map(Value::from)),
+        ("network", matrix.network.map(Value::from)),
+        ("memory_max_bytes", matrix.memory_max_bytes.map(Value::from)),
+        ("cpu_max_percent", matrix.cpu_max_percent.map(Value::from)),
+        ("pids_max", matrix.pids_max.map(Value::from)),
         ("idempotency_tag", matrix.idempotency_tag.map(Value::from)),
         ("ttl_s", matrix.ttl_s.map(Value::from)),
     ] {

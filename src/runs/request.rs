@@ -36,8 +36,11 @@ struct Environment {
     #[serde(deserialize_with = "crate::remote::exec::unique_environment")]
     values: BTreeMap<String, String>,
 }
-fn nonnull_deadline<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+fn nonnull_u64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     u64::deserialize(d).map(Some)
+}
+fn nonnull_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(d).map(Some)
 }
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +48,13 @@ enum Containment {
     #[default]
     Pgid,
     Cgroup,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Network {
+    #[default]
+    Inherit,
+    None,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,10 +76,18 @@ struct Start {
     #[serde(default)]
     containment: Containment,
     #[serde(default)]
+    network: Network,
+    #[serde(default, deserialize_with = "nonnull_u64")]
+    memory_max_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "nonnull_u32")]
+    cpu_max_percent: Option<u32>,
+    #[serde(default, deserialize_with = "nonnull_u64")]
+    pids_max: Option<u64>,
+    #[serde(default)]
     stdin_base64: String,
     #[serde(default)]
     wait_ms: u32,
-    #[serde(default, deserialize_with = "nonnull_deadline")]
+    #[serde(default, deserialize_with = "nonnull_u64")]
     deadline_ms: Option<u64>,
 }
 #[derive(Deserialize)]
@@ -249,13 +267,40 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             } else if !p.egress_allow.is_empty() {
                 return Err(invalid("egress_allow requires egress_via_local"));
             }
+            if p.memory_max_bytes == Some(0) {
+                return Err(invalid("memory_max_bytes must be positive"));
+            }
+            if p.cpu_max_percent.is_some_and(|n| n == 0 || n > 100_000) {
+                return Err(invalid("cpu_max_percent must be between 1 and 100000"));
+            }
+            if p.pids_max.is_some_and(|n| n == 0 || n > 4_194_304) {
+                return Err(invalid("pids_max must be between 1 and 4194304"));
+            }
+            let has_limits =
+                p.memory_max_bytes.is_some() || p.cpu_max_percent.is_some() || p.pids_max.is_some();
+            if has_limits && !matches!(p.containment, Containment::Cgroup) {
+                return Err(invalid("cgroup resource limits require containment=cgroup"));
+            }
             let flags = u8::from(matches!(p.containment, Containment::Cgroup))
                 | (u8::from(p.ephemeral) << 1)
                 | (u8::from(p.egress_via_local) << 2)
-                | (u8::from(lazy.is_some()) << 3);
+                | (u8::from(lazy.is_some()) << 3)
+                | (u8::from(matches!(p.network, Network::None)) << 4)
+                | (u8::from(p.memory_max_bytes.is_some()) << 5)
+                | (u8::from(p.cpu_max_percent.is_some()) << 6)
+                | (u8::from(p.pids_max.is_some()) << 7);
             extended = flags != 0;
             if extended {
                 body.byte(flags);
+            }
+            if let Some(mem) = p.memory_max_bytes {
+                body.long(mem);
+            }
+            if let Some(cpu) = p.cpu_max_percent {
+                body.int(cpu);
+            }
+            if let Some(pids) = p.pids_max {
+                body.long(pids);
             }
             if let Some(target) = &destination {
                 use sha2::{Digest, Sha256};

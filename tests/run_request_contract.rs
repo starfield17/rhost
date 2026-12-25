@@ -164,3 +164,66 @@ fn lazy_requires_an_exclusive_waited_start() {
     request["params"]["egress_allow"] = "example.org:443".into();
     assert!(!schema.is_valid(&request));
 }
+
+#[test]
+fn network_and_cgroup_limits_enforce_schema_boundaries() {
+    let schema = validator();
+    let mut doc = start();
+    doc["params"]["network"] = json!("inherit");
+    assert!(schema.is_valid(&doc));
+    doc["params"]["network"] = json!("none");
+    assert!(schema.is_valid(&doc));
+    doc["params"]["network"] = json!("host");
+    assert!(!schema.is_valid(&doc));
+
+    // Cgroup limits require containment=cgroup on both run.start and run.matrix.
+    let mut limits = start();
+    for (field, value) in [
+        ("memory_max_bytes", json!(16_777_216)),
+        ("cpu_max_percent", json!(50)),
+        ("pids_max", json!(32)),
+    ] {
+        let mut without_cgroup = limits.clone();
+        without_cgroup["params"][field] = value.clone();
+        assert!(!schema.is_valid(&without_cgroup), "{field} without cgroup");
+        without_cgroup["params"]["containment"] = json!("pgid");
+        assert!(!schema.is_valid(&without_cgroup), "{field} with pgid");
+        without_cgroup["params"]["containment"] = json!("cgroup");
+        assert!(schema.is_valid(&without_cgroup), "{field} with cgroup");
+    }
+    limits["params"]["containment"] = json!("cgroup");
+    limits["params"]["network"] = json!("none");
+    limits["params"]["memory_max_bytes"] = json!(16_777_216);
+    limits["params"]["cpu_max_percent"] = json!(200);
+    limits["params"]["pids_max"] = json!(64);
+    assert!(schema.is_valid(&limits));
+    for (field, bad) in [
+        ("memory_max_bytes", json!(0)),
+        ("cpu_max_percent", json!(0)),
+        ("cpu_max_percent", json!(100_001)),
+        ("pids_max", json!(0)),
+        ("pids_max", json!(4_194_305)),
+    ] {
+        let mut invalid = limits.clone();
+        invalid["params"][field] = bad;
+        assert!(!schema.is_valid(&invalid), "invalid {field}");
+    }
+
+    let mut matrix = json!({
+        "schema_version": 9,
+        "operation": "run.matrix",
+        "params": {
+            "hosts": ["gpu"],
+            "tree": "project",
+            "program": {"argv": ["true"]},
+            "network": "none",
+            "containment": "cgroup",
+            "memory_max_bytes": 67_108_864,
+            "cpu_max_percent": 50,
+            "pids_max": 32
+        }
+    });
+    assert!(schema.is_valid(&matrix));
+    matrix["params"]["containment"] = json!("pgid");
+    assert!(!schema.is_valid(&matrix));
+}

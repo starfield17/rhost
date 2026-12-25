@@ -58,7 +58,7 @@ pub(super) fn output(operations: &[&str]) -> Value {
             "ok":{"type":"boolean"},
             "host":{"type":["string","null"]},
             "data":{},
-            "error":{"type":["object","null"]}
+            "error":{}
         },
         "if":{"properties":{"ok":{"const":true}}},
         "then":{"properties":{"error":{"type":"null"}}},
@@ -66,11 +66,12 @@ pub(super) fn output(operations: &[&str]) -> Value {
     })
 }
 pub(super) fn exec() -> Value {
-    object(
+    let s = json!({"$ref":"#/$defs/s"});
+    let mut schema = object(
         vec![
-            ("host", nonempty()),
-            ("command", nonempty()),
-            ("cwd", nonempty()),
+            ("host", s.clone()),
+            ("command", s.clone()),
+            ("cwd", s),
             ("timeout_ms", int(0, 9_223_372_036_854)),
             (
                 "env",
@@ -83,7 +84,9 @@ pub(super) fn exec() -> Value {
             ("if_boot_id", boot()),
         ],
         &["host", "command"],
-    )
+    );
+    schema["$defs"] = json!({"s": nonempty()});
+    schema
 }
 pub(super) fn program() -> Value {
     json!({
@@ -98,7 +101,7 @@ pub(super) fn program() -> Value {
                 "required":["interpreter","script","login"],
                 "properties":{
                     "interpreter":{"type":"string","pattern":"^/[^\\u0000]+$"},
-                    "script":{"type":"string","minLength":1,"pattern":PATH},
+                    "script":{"$ref":"#/$defs/s"},
                     "login":{"type":"boolean"}
                 }
             }
@@ -149,13 +152,17 @@ pub(super) fn run() -> Value {
             ("egress_via_local", boolean()),
             ("egress_allow", s),
             ("containment", choice(&["pgid", "cgroup"])),
+            ("network", choice(&["inherit", "none"])),
+            ("memory_max_bytes", int_min(1)),
+            ("cpu_max_percent", int(1, 100_000)),
+            ("pids_max", int(1, 4_194_304)),
             (
                 "idempotency_tag",
                 json!({"type":"string","minLength":1,"maxLength":128,"pattern":PATH}),
             ),
             ("ttl_s", int(60, 86_400)),
             ("run_id", json!({"$ref":"#/$defs/k"})),
-            ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
+            ("timeout_ms", int_min(0)),
             ("stdout_since", cursor.clone()),
             ("stderr_since", cursor),
             ("max_bytes", int(1, 1_048_576)),
@@ -188,24 +195,25 @@ pub(super) fn run() -> Value {
     });
     schema["allOf"] = json!([
         {"if":{"properties":{"action":{"enum":["autopsy","apply","discard"]}}},"then":{"required":["run_id"]}},
-        {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
+        {"if":{"not":{"required":["containment"],"properties":{"containment":{"const":"cgroup"}}}},"then":{"properties":{"memory_max_bytes":false,"cpu_max_percent":false,"pids_max":false}}},
         {"if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},"then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},"else":{"properties":{"egress_allow":false}}},
         {"if":{"required":["lazy"]},"then":{"required":["wait_ms","program"],"properties":{"wait_ms":{"minimum":1},"tree":false,"cwd":false,"subdir":false,"ephemeral":{"const":false},"egress_via_local":{"const":false},"containment":{"const":"pgid"}}}},
         {"if":{"required":["ephemeral"],"properties":{"ephemeral":{"const":true}}},"then":{"required":["cwd"]}}
     ]);
     schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});
-    schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"timeout_ms":int(0,300000)}});
+    schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false,"timeout_ms":int(0,300000)}});
     schema["else"] = json!({"required":["host"],"properties":{"hosts":false,"wait":false},
         "if":{"properties":{"action":{"const":"start"}}},
         "then":{"not":{"required":["cwd","tree"]},"dependentRequired":{"subdir":["tree"]}},
-        "else":{"properties":{"tree":false,"subdir":false}}});
+        "else":{"properties":{"tree":false,"subdir":false,"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false,"network":false,"memory_max_bytes":false,"cpu_max_percent":false,"pids_max":false}}});
     schema
 }
 pub(super) fn read() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
     let mut schema = object(
         vec![
-            ("host", nonempty()),
-            ("path", nonempty()),
+            ("host", s.clone()),
+            ("path", s),
             (
                 "paths",
                 json!({"type":"array","minItems":1,"maxItems":64,
@@ -223,11 +231,12 @@ pub(super) fn read() -> Value {
                 "if_hash",
                 json!({"type":"string","pattern":"^[a-f0-9]{64}$"}),
             ),
-            ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
+            ("timeout_ms", int_min(0)),
             ("if_boot_id", boot()),
         ],
         &["host"],
     );
+    schema["$defs"] = json!({"s": nonempty()});
     schema["oneOf"] = json!([
         {"required":["path"],"not":{"required":["paths"]}},
         {"required":["paths"],"not":{"required":["path"]}}
@@ -235,6 +244,8 @@ pub(super) fn read() -> Value {
     schema
 }
 pub(super) fn edit() -> Value {
+    let s = json!({"$ref":"#/$defs/s"});
+    let k = json!({"$ref":"#/$defs/k"});
     let edits = json!({"type":"array","minItems":1,"items":{"oneOf":[
         {"type":"object","additionalProperties":false,"required":["start","end","text"],
          "properties":{"start":{"type":"integer","minimum":1},
@@ -242,9 +253,9 @@ pub(super) fn edit() -> Value {
         {"type":"object","additionalProperties":false,"required":["old","new"],
          "properties":{"old":{"type":"string","minLength":1},"new":{"type":"string"}}}
     ]}});
-    object(
+    let mut schema = object(
         vec![
-            ("host", nonempty()),
+            ("host", s.clone()),
             (
                 "action",
                 choice(&[
@@ -256,7 +267,7 @@ pub(super) fn edit() -> Value {
                     "changeset_list",
                 ]),
             ),
-            ("path", nonempty()),
+            ("path", s),
             ("content", text()),
             ("edits", edits),
             (
@@ -268,14 +279,14 @@ pub(super) fn edit() -> Value {
             ("mode", json!({"type":"string","pattern":"^[0-7]{3,4}$"})),
             ("timeout_ms", int(0, 9_223_372_036_854)),
             ("generation", json!({"type":"string","pattern":GENERATION})),
-            ("key", json!({"type":"string","pattern":KEY})),
+            ("key", k.clone()),
             ("expires_unix", int(1, 999_999_999_999)),
             (
                 "changes",
                 json!({"type":"array","minItems":1,"maxItems":64,
                     "items":{"type":"object"}}),
             ),
-            ("id", json!({"type":"string","pattern":KEY})),
+            ("id", k),
             ("recovery", choice(&["resume", "rollback"])),
             ("limit", int(1, 256)),
             (
@@ -285,12 +296,15 @@ pub(super) fn edit() -> Value {
             ("if_boot_id", boot()),
         ],
         &["host", "action"],
-    )
+    );
+    schema["$defs"] = json!({"s": nonempty(), "k": {"type":"string","pattern":KEY}});
+    schema
 }
 pub(super) fn find() -> Value {
-    object(
+    let s = json!({"$ref":"#/$defs/s"});
+    let mut schema = object(
         vec![
-            ("host", nonempty()),
+            ("host", s.clone()),
             ("root", text()),
             ("glob", text()),
             (
@@ -309,7 +323,7 @@ pub(super) fn find() -> Value {
             (
                 "exclude_dirs",
                 json!({"type":"array","maxItems":64,"uniqueItems":true,
-                    "items":{"type":"string","minLength":1,"maxLength":4096,"pattern":PATH}}),
+                    "items":s}),
             ),
             ("default_excludes", boolean()),
             ("collection_ttl_seconds", int(1, 3600)),
@@ -321,7 +335,9 @@ pub(super) fn find() -> Value {
             ("if_boot_id", boot()),
         ],
         &["host", "root"],
-    )
+    );
+    schema["$defs"] = json!({"s": nonempty()});
+    schema
 }
 pub(super) fn term() -> Value {
     let s = json!({"$ref":"#/$defs/s"});

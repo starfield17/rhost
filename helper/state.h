@@ -8,7 +8,19 @@ typedef struct {
     char generation[33];
 } rh_state;
 enum {
-    RH_USER, RH_SYSTEM, RH_RSS, RH_PEAK, RH_OOM, RH_HIGH, RH_CPU, RH_CPU_USER, RH_CPU_SYSTEM, RH_METRICS
+    RH_USER,
+    RH_SYSTEM,
+    RH_RSS,
+    RH_PEAK,
+    RH_OOM,
+    RH_HIGH,
+    RH_CPU,
+    RH_CPU_USER,
+    RH_CPU_SYSTEM,
+    RH_OOM_EVENT,
+    RH_CPU_THROTTLED,
+    RH_CPU_THROTTLED_USEC,
+    RH_METRICS
 };
 typedef struct {
     /* Microseconds, KiB (RSS), bytes (peak), and event counts. */
@@ -44,8 +56,9 @@ int rh_watch(uint32_t kind, rh_state *state, const char *key, int directory, uin
 int rh_runs(uint32_t kind, rh_reader *request);
 typedef struct {
     char *generation, *key, *cwd, **argv, **env;
-    size_t argc, envc, input_size;
-    unsigned inherit, login, cgroup, ephemeral, port;
+    size_t argc, envc, input_size, wait_at, tail_ephemeral;
+    unsigned inherit, login, cgroup, ephemeral, port, network_none;
+    rh_cgroup_limits limits;
     int lazy, lease;
     uint64_t files, bytes;
     unsigned char *input;
