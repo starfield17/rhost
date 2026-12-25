@@ -660,7 +660,7 @@ int rh_runs(uint32_t kind, rh_reader *r) {
             }
             rh_record(&records, &s, entry->d_name, &status);
             count++;
-        } else if (kind == 6 && expiry <= now && status.state == 4) {
+        } else if (kind == 6 && expiry <= now && rg_run_terminal(&status)) {
             int lock = openat(directory, "owner.lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
             if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0) {
                 f_error deletion = {NULL, NULL, "not_applied"};

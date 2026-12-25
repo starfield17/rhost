@@ -213,7 +213,7 @@ j_value *rg_prune(rh_state *s, const j_value *q, f_error *e) {
                 f_fail(&error, "STATE_UNAVAILABLE", "record evidence is unavailable");
                 break;
             } else if (kind == 0)
-                eligible = !strcmp(record.status, "exited");
+                eligible = record.terminal;
             else if (kind == 1)
                 eligible = ch_can_prune(directory, s->generation, id);
             else

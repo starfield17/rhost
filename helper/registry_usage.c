@@ -142,6 +142,15 @@ static const char *text(const j_value *o, const char *name) {
     return s ? s : "";
 }
 
+/* The monitor already persists distinct refusal evidence in RHST0002 and RHST0004.
+ * Never infer refusal from an abandoned launch, empty logs or lost status alone. */
+int rg_run_terminal(const rh_status *status) {
+    if (status->state == 4)
+        return 1;
+    return status->state == 5 && status->containment_refused != status->network_refused &&
+           !status->out_open && !status->err_open && !status->out_bytes && !status->err_bytes;
+}
+
 int rg_observe(int base, const char *name, int kind, const char *generation, rg_record *r) {
     memset(r, 0, sizeof *r);
     if (!rg_identity(name, r->id, &r->expiry, &r->phase))
@@ -177,7 +186,11 @@ int rg_observe(int base, const char *name, int kind, const char *generation, rg_
             r->error = "STATE_UNAVAILABLE";
         else {
             const char *names[] = {"", "accepted", "starting", "running", "exited", "lost"};
-            strcpy(r->status, status.state < 4 && !r->active ? "lost" : names[status.state]);
+            r->terminal = rg_run_terminal(&status);
+            if (status.state == 5 && r->terminal)
+                strcpy(r->status, "refused");
+            else
+                strcpy(r->status, status.state < 4 && !r->active ? "lost" : names[status.state]);
             r->cgroup = status.cgroup;
             r->population = status.population == 2 && !r->active ? 0 : status.population;
         }
@@ -241,7 +254,7 @@ int rg_account(rh_state *s, rg_usage *u) {
                 continue;
             }
             uint64_t reserve = kind == 0 ? RG_RUN_RESERVE : kind == 1 ? RG_CHANGE_RESERVE : RG_QUERY_RESERVE;
-            if (kind == 0 && !r.error && !r.phase && !r.active && !strcmp(r.status, "exited"))
+            if (kind == 0 && !r.error && !r.phase && !r.active && r.terminal)
                 reserve = r.bytes;
             if (reserve < r.bytes)
                 reserve = r.bytes;

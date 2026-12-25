@@ -458,3 +458,127 @@ fn verify_real_delegated_cgroup(
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pre_exec_refusals_release_reservations_and_expire_but_lost_runs_do_not()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let runs = f.root.join("state/runs");
+    let id = |n: usize| format!("{expiry}-{n:064x}");
+    let usage = || f.request(&message("state.usage", json!({"generation":g})));
+    let prune = |ids: Value| {
+        f.request(&message(
+            "state.prune",
+            json!({"generation":g,"kind":"runs","ids":ids,"dry_run":false}),
+        ))
+    };
+
+    // Replay the monitor's durable pre-exec records independently of kernel delegation.
+    // 56 full reservations would leave too little room for even one more Run.
+    for n in 0..56 {
+        let dir = runs.join(id(n));
+        fs::create_dir(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        fs::write(dir.join("owner.lock"), [])?;
+        fs::set_permissions(dir.join("owner.lock"), fs::Permissions::from_mode(0o600))?;
+        let mut status = vec![0; 49];
+        status[8] = 5;
+        status[16] = 1;
+        let network = n % 2 == 0;
+        if network {
+            status[..8].copy_from_slice(b"RHST0004");
+        } else {
+            status[..8].copy_from_slice(b"RHST0002");
+            status.extend([0, 1]);
+        }
+        fs::write(dir.join("status"), status)?;
+        let mut request = rhost::helper::Writer::default();
+        request
+            .text(g.as_str().ok_or("generation")?)
+            .map_err(|e| e.message)?;
+        request.text(&id(n)).map_err(|e| e.message)?;
+        request.long(expiry);
+        request
+            .text(f.root.to_str().ok_or("cwd")?)
+            .map_err(|e| e.message)?;
+        request.byte(1);
+        request.int(3);
+        for arg in ["/bin/sh", "-c", "touch unexpected"] {
+            request.text(arg).map_err(|e| e.message)?;
+        }
+        request.byte(0);
+        request.int(0);
+        request.bytes(&[]).map_err(|e| e.message)?;
+        let wait_at = request.0.len();
+        request.int(1000);
+        request.long(15000);
+        request.byte(if network { 16 } else { 1 });
+        fs::write(dir.join("request"), &request.0)?;
+        request.0.drain(wait_at..wait_at + 4);
+        fs::write(dir.join("fingerprint"), Sha256::digest(request.0))?;
+    }
+    let used = usage();
+    assert_eq!(used["data"]["complete"], true, "{used}");
+    assert_eq!(used["data"]["records"], 56);
+    assert_eq!(
+        used["data"]["reserved_bytes"], used["data"]["logical_bytes"],
+        "{used}"
+    );
+    let listed = f.request(&message("run.list", json!({"generation":g})));
+    assert_eq!(listed["data"]["items"][0]["status"], "refused", "{listed}");
+    for (n, code) in [(0, "UNSUPPORTED"), (1, "CONTAINMENT_UNAVAILABLE")] {
+        let mut retry = launch(&f, &g, expiry, "touch unexpected");
+        retry["key"] = json!(id(n));
+        retry["wait_ms"] = json!(0);
+        if n == 0 {
+            retry["network"] = json!("none");
+        } else {
+            retry["containment"] = json!("cgroup");
+        }
+        let replay = f.request(&message("run.start", retry.clone()));
+        assert_eq!(replay["error"]["code"], code, "{replay}");
+        retry["program"]["argv"][2] = json!("true");
+        let conflict = f.request(&message("run.start", retry));
+        assert_eq!(
+            conflict["error"]["code"], "IDEMPOTENCY_CONFLICT",
+            "{conflict}"
+        );
+    }
+    assert!(!f.root.join("unexpected").exists());
+    let before = prune(json!([id(0), id(1)]));
+    assert_eq!(before["data"]["items"][0]["reason"], "not_expired");
+    let start = launch(&f, &g, expiry, "true");
+    let fresh = f.request(&message("run.start", start.clone()));
+    assert_eq!(fresh["ok"], true, "{fresh}");
+    let _ = finished(&f, &g, &start["key"]);
+
+    // The same state byte without a refusal marker is uncertain and stays protected.
+    let lost = runs.join(id(55));
+    let mut status = vec![0; 49];
+    status[..8].copy_from_slice(b"RHST0001");
+    status[8] = 5;
+    status[16] = 1;
+    fs::write(lost.join("status"), status)?;
+    let used = usage();
+    assert!(used["data"]["reserved_bytes"].as_u64().ok_or("quota")? >= 145 * 1024 * 1024);
+    fs::write(f.root.join("state/clock"), (expiry + 1).to_be_bytes())?;
+    let after = prune(json!([id(0), id(1), id(55)]));
+    assert_eq!(after["data"]["items"][0]["pruned"], true, "{after}");
+    assert_eq!(after["data"]["items"][1]["pruned"], true);
+    assert_eq!(after["data"]["items"][2]["reason"], "recovery_required");
+    let bulk = f.request(&message("run.prune", json!({"generation":g})));
+    assert_eq!(
+        bulk["data"]["removed"].as_array().map(Vec::len),
+        Some(54),
+        "{bulk}"
+    );
+    assert!(lost.join("status").is_file());
+    assert_eq!(usage()["data"]["records"], 1);
+    Ok(())
+}

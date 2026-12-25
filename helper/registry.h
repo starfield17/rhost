@@ -16,7 +16,7 @@ typedef struct {
     char id[80], status[32];
     uint64_t expiry, bytes;
     unsigned phase, cgroup, population;
-    int active;
+    int active, terminal;
     const char *error;
 } rg_record;
 int rg_kind(const char *name);
@@ -25,6 +25,7 @@ const char *rg_label(int kind);
 int rg_base(rh_state *s, int kind, int create);
 int rg_private(int fd);
 int rg_identity(const char *name, char id[80], uint64_t *expiry, unsigned *phase);
+int rg_run_terminal(const rh_status *status);
 int rg_observe(int base, const char *name, int kind, const char *generation, rg_record *record);
 int rg_account(rh_state *s, rg_usage *usage);
 const char *rg_capacity(rh_state *s, int kind);
