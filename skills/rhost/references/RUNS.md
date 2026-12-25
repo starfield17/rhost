@@ -38,6 +38,10 @@ rhost run wait gpu '<run-id>' --timeout 60s --until-match 'listening on :[0-9]{4
 - **Exit or timeout before match**: if the Run finishes before matching, returns `ok: true` with `data.match.matched: false` and terminal status/exit code; if `run wait --timeout` expires while still running, returns `ok: false` (`REMOTE_COMMAND_TIMEOUT`, exit `124`) with the latest running snapshot, `data.match.matched: false`, and preserved `next` cursors; if `run start --wait` expires while still running, returns `ok: true` with `run.status: "running"`, `data.match.matched: false`, and preserved cursors.
 - **Pre-SSH refusals (`USAGE_ERROR`)**: invalid POSIX ERE regex, empty pattern, `--until-match` on a non-waited `run start` (`wait_ms: 0` or omitted `--wait`), `run wait --timeout 0`, modifier flags without `--until-match`, or combining `until_match` with `lazy`/`egress_via_local`.
 
+If a matched start confirms submission and subsequent observation fails,
+recover with `data.run.generation` and `data.run.run_id`. The snapshot has
+`data.stale: true`. Resume observation with `run wait` to avoid a duplicate launch.
+
 ## Observing, reading, searching, and signaling
 
 ### Watch without downloading full logs
@@ -132,7 +136,7 @@ On Linux with an operator-delegated cgroup v2 subtree, pass `--containment cgrou
 Pass `--network none` (JSON `"network": "none"`; default `"inherit"`) to isolate a Linux Run in an unprivileged user + network namespace (`CLONE_NEWUSER` + `CLONE_NEWNET`) with only a private loopback interface and zero external or host-loopback routes:
 
 - Works with `--ephemeral`, `--containment cgroup` (and resource limits), and `--egress-via-local`.
-- When combined with `--egress-via-local --egress-allow <host:port>`, the helper bridges a private loopback listener inside the isolated namespace to the RH02 host egress proxy—direct connections fail with `ENETUNREACH`/`ECONNREFUSED`, so tools cannot bypass `egress_allow`.
+- With `--egress-via-local --egress-allow <host:port>`, the RH02 tunnel owns a private loopback listener inside the isolated namespace. The listener closes when the waited start ends or disconnects, even if the Run continues.
 - Non-Linux hosts or Linux hosts where unprivileged user/network namespaces are disabled refuse before execution with `UNSUPPORTED` and never fall back to host networking.
 
 ## Environment and reproducibility
@@ -224,13 +228,19 @@ read-only without mutating the working directory or stage. It returns bounded
 structured `changes` (`added`, `modified`, `deleted`, entry `kind`, `binary`,
 `whiteout`, `before_bytes`, `after_bytes`, `byte_delta`; up to 256 entries)
 and bounded unified diff hunks in `data.diff` respecting `--max-bytes` (default
-8192, max 1048576). Use `--path <relpath>` to restrict to one relative file or
+8192, min 4, max 1048576). Use `--path <relpath>` to restrict to one relative file or
 directory subtree, and resume truncated diffs with `--offset-bytes <data.coverage.next>`
 (or execute `data.coverage.next_request`) while `data.coverage.more` is true.
 Non-ephemeral Runs and non-Linux hosts refuse with `UNSUPPORTED`; running or
 already finalized (`applied`/`discarded`) Runs refuse with `STATE_UNAVAILABLE`;
 offsets past the end refuse with `OUTPUT_RANGE_UNAVAILABLE`. Respects
 `--generation` and `--if-boot-id`.
+
+Inspection refuses subtrees that overlap denied paths and older stages
+without a recorded lower-directory identity. A change to root permissions
+appears as `.`. File comparisons and hunks share a 64 MiB read budget per
+request, with a 2 MiB limit per file side. Check `data.incomplete` before
+relying on the result, since unreadable or oversized files can omit changes.
 
 Use a small project on the same filesystem as the private Run state for
 atomic apply. The snapshot supports up to 4096 entries including the root,

@@ -45,12 +45,10 @@ static void win_str(rh_diff_window *w, const char *s) {
     win_write(w, s, strlen(s));
 }
 
-static void win_fmt(rh_diff_window *w, const char *fmt, const char *a, const char *b) {
-    char buf[4200];
-    int n = b ? snprintf(buf, sizeof buf, fmt, a, b) : snprintf(buf, sizeof buf, fmt, a);
-    if (n > 0 && (size_t)n < sizeof buf) {
-        win_write(w, buf, (size_t)n);
-    }
+static void win_path(rh_diff_window *w, const char *prefix, const char *path, const char *suffix) {
+    win_str(w, prefix);
+    win_str(w, path);
+    win_str(w, suffix);
 }
 
 static int open_rel_regular(int root_fd, const char *rel) {
@@ -404,13 +402,13 @@ static int emit_unified(rh_diff_window *w, const rh_diff_entry *e, const unsigne
                         size_t alen, const unsigned char *bbuf, size_t blen) {
     if (e->op == D_OP_ADDED) {
         win_str(w, "--- /dev/null\n");
-        win_fmt(w, "+++ b/%s\n", e->path, NULL);
+        win_path(w, "+++ b/", e->path, "\n");
     } else if (e->op == D_OP_DELETED) {
-        win_fmt(w, "--- a/%s\n", e->path, NULL);
+        win_path(w, "--- a/", e->path, "\n");
         win_str(w, "+++ /dev/null\n");
     } else {
-        win_fmt(w, "--- a/%s\n", e->path, NULL);
-        win_fmt(w, "+++ b/%s\n", e->path, NULL);
+        win_path(w, "--- a/", e->path, "\n");
+        win_path(w, "+++ b/", e->path, "\n");
     }
     if (e->op == D_OP_MODIFIED && alen == blen && (!alen || memcmp(abuf, bbuf, alen) == 0)) {
         if (e->before_mode != e->after_mode) {
@@ -548,9 +546,9 @@ int rh_diff_entry_hunks(rh_diff_window *w, rh_diff_entry *e, int lower_root, int
     if (a_bin || b_bin) {
         e->flags |= D_FLAG_BINARY;
         if (e->op == D_OP_ADDED) {
-            win_fmt(w, "Binary files /dev/null and b/%s differ\n", e->path, NULL);
+            win_path(w, "Binary files /dev/null and b/", e->path, " differ\n");
         } else if (e->op == D_OP_DELETED) {
-            win_fmt(w, "Binary files a/%s and /dev/null differ\n", e->path, NULL);
+            win_path(w, "Binary files a/", e->path, " and /dev/null differ\n");
         } else {
             win_str(w, "Binary files a/");
             win_str(w, e->path);
@@ -563,7 +561,7 @@ int rh_diff_entry_hunks(rh_diff_window *w, rh_diff_entry *e, int lower_root, int
         return 1;
     }
     if (a_over || b_over) {
-        win_fmt(w, "Diff omitted for %s (exceeds 2097152-byte file diff limit)\n", e->path, NULL);
+        win_path(w, "Diff omitted for ", e->path, " (exceeds 2097152-byte file diff limit)\n");
         free(abuf);
         free(bbuf);
         return 1;

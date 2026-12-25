@@ -563,6 +563,16 @@ fn retained_diff_checks_ownership_identity_policy_and_read_budgets() -> std::io:
         assert!(v["data"].is_null());
     }
     fs::remove_file(policy.join("policy.toml"))?;
+    let unreadable = upper.join("unreadable");
+    fs::write(cwd.join("unreadable"), "previous")?;
+    fs::write(&unreadable, "changed")?;
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000))?;
+    if fs::File::open(&unreadable).is_err() {
+        let blocked = inspect("unreadable");
+        assert_eq!(blocked["data"]["incomplete"], true, "{blocked}");
+        assert_eq!(blocked["data"]["diff"], "");
+    }
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600))?;
     let mut large = vec![b'x'; 8191];
     large.extend("🦀".as_bytes());
     large.resize(2 * 1024 * 1024 + 1, b'x');
