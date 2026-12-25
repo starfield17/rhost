@@ -74,6 +74,21 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
             "active fixture {name} is rejected by the active schema: {result}"
         );
         let op = result["operation"].as_str().unwrap_or("<missing>");
+        if op == "run.diff" && result["ok"] == true {
+            let data = &result["data"];
+            let coverage = &data["coverage"];
+            let next = coverage["next"].as_u64().ok_or("missing next")?;
+            let total = coverage["observed_bytes"].as_u64().ok_or("missing total")?;
+            assert_eq!(
+                coverage["from"]
+                    .as_u64()
+                    .ok_or("missing from")?
+                    .checked_add(data["diff"].as_str().ok_or("missing diff")?.len() as u64),
+                Some(next)
+            );
+            assert!(next <= total);
+            assert_eq!(coverage["more"], next < total);
+        }
         assert_eq!(op, name, "fixture {name} carries operation {op}");
         covered.insert(op.to_string());
     }

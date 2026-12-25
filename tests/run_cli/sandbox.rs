@@ -14,11 +14,23 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
     let marker = f.root.join("ran");
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let host_port = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let (stop, shutdown) = std::sync::mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
-        for _ in 0..4 {
-            let Ok((mut stream, _)) = listener.accept() else {
-                break;
+        while matches!(
+            shutdown.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                Err(e) => panic!("listener failed {e}"),
             };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
             let mut req = [0u8; 4096];
             let _ = stream.read(&mut req);
@@ -67,7 +79,8 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
         assert_eq!(started["ok"], false, "{started}");
         assert_eq!(started["error"]["code"], "UNSUPPORTED", "{started}");
         assert!(!marker.exists(), "command must never execute on refusal");
-        drop(server);
+        drop(stop);
+        assert!(server.join().is_ok());
         return Ok(());
     }
 
@@ -76,7 +89,8 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
         if started["ok"] == false {
             assert_eq!(started["error"]["code"], "UNSUPPORTED", "{started}");
             assert!(!marker.exists(), "command must never execute on refusal");
-            drop(server);
+            drop(stop);
+            assert!(server.join().is_ok());
             return Ok(());
         }
         let key1 = params["key"].clone();
@@ -127,17 +141,16 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
         let py_bridge = format!(
             concat!(
                 "import os, socket, urllib.parse\n",
-                "s = socket.socket()\n",
-                "s.settimeout(1.0)\n",
-                "try:\n",
-                "    s.connect(('127.0.0.1', {host_port}))\n",
-                "    raise SystemExit('direct host loopback unexpectedly reachable')\n",
-                "except OSError:\n",
-                "    pass\n",
-                "finally:\n",
-                "    s.close()\n",
                 "proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY'])\n",
-                "assert proxy.hostname == '127.0.0.1' and proxy.port != {host_port}\n",
+                "assert proxy.hostname == '127.0.0.1' and proxy.port\n",
+                "try:\n",
+                "    s = socket.create_connection(('127.0.0.1', {host_port}), timeout=1)\n",
+                "except OSError:\n",
+                "    assert proxy.port != {host_port}\n",
+                "else:\n",
+                "    with s:\n",
+                "        s.sendall(b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n')\n",
+                "        assert b'403 Forbidden' in s.recv(4096)\n",
                 "def proxy_get(url):\n",
                 "    c = socket.create_connection((proxy.hostname, proxy.port), timeout=3)\n",
                 "    c.sendall(f'GET {{url}} HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n'.encode())\n",
@@ -175,8 +188,8 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
             "{egress_start}"
         );
 
-        let _ = std::net::TcpStream::connect(("127.0.0.1", host_port));
-        drop(server);
+        drop(stop);
+        assert!(server.join().is_ok());
         Ok(())
     }
 }

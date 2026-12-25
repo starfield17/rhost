@@ -444,6 +444,8 @@ fn ephemeral_diff_refuses_non_ephemeral_and_finalized_runs() -> std::io::Result<
             gate.display()
         ),
     );
+    live_params["key"] = json!(format!("{expiry}-{}", "8".repeat(64)));
+    assert_ne!(live_params["key"], ordinary["key"]);
     live_params["cwd"] = json!(cwd);
     live_params["ephemeral"] = true.into();
     live_params["wait_ms"] = 0.into();
@@ -464,6 +466,9 @@ fn ephemeral_diff_refuses_non_ephemeral_and_finalized_runs() -> std::io::Result<
             "run.discard",
             json!({"generation": g, "run_id": live_params["key"]}),
         ));
+    } else {
+        assert_eq!(live_start["ok"], false, "{live_start}");
+        assert_eq!(live_start["error"]["code"], "UNSUPPORTED", "{live_start}");
     }
     Ok(())
 }

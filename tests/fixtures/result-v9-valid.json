@@ -1556,8 +1556,8 @@
         "diff_truncated": false,
         "coverage": {
           "from": 0,
-          "next": 100,
-          "observed_bytes": 100,
+          "next": 99,
+          "observed_bytes": 99,
           "more": false,
           "reason": "eof",
           "next_request": null
