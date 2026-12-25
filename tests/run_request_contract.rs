@@ -164,3 +164,47 @@ fn lazy_requires_an_exclusive_waited_start() {
     request["params"]["egress_allow"] = "example.org:443".into();
     assert!(!schema.is_valid(&request));
 }
+
+#[test]
+fn run_diff_request_bounds_and_path_filter_are_validated() {
+    let schema = validator();
+    let key = format!("2000000000-{}", "b".repeat(64));
+    let valid = json!({
+        "schema_version": 9,
+        "operation": "run.diff",
+        "host": "gpu",
+        "params": {
+            "generation": "a".repeat(32),
+            "run_id": key,
+            "path": "src/main.rs",
+            "offset_bytes": 128,
+            "max_bytes": 8192
+        }
+    });
+    assert!(schema.is_valid(&valid), "{valid}");
+    let minimal = json!({
+        "schema_version": 9,
+        "operation": "run.diff",
+        "host": "gpu",
+        "params": {"run_id": key}
+    });
+    assert!(schema.is_valid(&minimal), "{minimal}");
+    for (field, value) in [
+        ("max_bytes", json!(0)),
+        ("max_bytes", json!(1_048_577)),
+        ("offset_bytes", json!(-1)),
+        ("path", json!("")),
+        ("path", json!("a\u{0000}b")),
+        ("unknown", json!(true)),
+    ] {
+        let mut invalid = minimal.clone();
+        invalid["params"][field] = value;
+        assert!(
+            !schema.is_valid(&invalid),
+            "accepted invalid {field}: {invalid}"
+        );
+    }
+    let mut missing_id = minimal.clone();
+    missing_id["params"] = json!({});
+    assert!(!schema.is_valid(&missing_id));
+}

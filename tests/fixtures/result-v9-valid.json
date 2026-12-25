@@ -1518,6 +1518,55 @@
     }
   },
   {
+    "name": "run.diff",
+    "result": {
+      "schema_version": 9,
+      "operation": "run.diff",
+      "host": "gpu",
+      "ok": true,
+      "data": {
+        "generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_id": "2000000000-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "path": null,
+        "changes": [
+          {
+            "path": "added.txt",
+            "operation": "added",
+            "kind": "regular",
+            "binary": false,
+            "whiteout": false,
+            "before_bytes": 0,
+            "after_bytes": 4,
+            "byte_delta": 4
+          },
+          {
+            "path": "gone.txt",
+            "operation": "deleted",
+            "kind": "regular",
+            "binary": false,
+            "whiteout": true,
+            "before_bytes": 2,
+            "after_bytes": 0,
+            "byte_delta": -2
+          }
+        ],
+        "changes_truncated": false,
+        "incomplete": false,
+        "diff": "--- /dev/null\n+++ b/added.txt\n@@ -0,0 +1,1 @@\n+new\n--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n",
+        "diff_truncated": false,
+        "coverage": {
+          "from": 0,
+          "next": 100,
+          "observed_bytes": 100,
+          "more": false,
+          "reason": "eof",
+          "next_request": null
+        }
+      },
+      "error": null
+    }
+  },
+  {
     "name": "run.start",
     "result": {
       "schema_version": 9,

@@ -99,12 +99,12 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
         .with_cancellation(cancelled)
         .with_boot_guard(boot_guard);
     let mut binding = crate::helper::Reader::new(&prepared.body.0);
-    let expected_generation = if matches!(prepared.kind, 2..=6 | 20..=22) {
+    let expected_generation = if matches!(prepared.kind, 2..=6 | 20..=22 | 26) {
         Some(binding.text()?)
     } else {
         None
     };
-    let expected_key = if matches!(prepared.kind, 2 | 3 | 5 | 20..=22) {
+    let expected_key = if matches!(prepared.kind, 2 | 3 | 5 | 20..=22 | 26) {
         Some(binding.text()?)
     } else {
         None
@@ -115,9 +115,24 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
         let path = reader.text()?;
         reader.done()?;
         crate::policy::for_host(host)?.check_path(&path)?;
+    } else if prepared.kind == 26 {
+        let policy = crate::policy::for_host(host)?;
+        if policy.has_path_rules()
+            && let (Some(generation), Some(key)) =
+                (expected_generation.as_deref(), expected_key.as_deref())
+        {
+            let mut cwd_req = crate::helper::Writer::default();
+            cwd_req.text(generation)?;
+            cwd_req.text(key)?;
+            let bytes = helper.call(19, cwd_req, 0)?;
+            let mut reader = crate::helper::Reader::new(&bytes);
+            let path = reader.text()?;
+            reader.done()?;
+            policy.check_path(&path)?;
+        }
     }
     // Keep the RH01 default start path and its historical key fingerprint.
-    let mux = !matches!(prepared.kind, 7 | 8 | 20..=22)
+    let mux = !matches!(prepared.kind, 7 | 8 | 20..=22 | 26)
         && (prepared.kind != 2 || prepared.extended || pool.is_some());
     let reply = if let Some(root) = prepared.lazy {
         helper
@@ -164,6 +179,29 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
         expected_generation.as_deref(),
         expected_key.as_deref(),
     )?;
+    if prepared.kind == 26
+        && data["coverage"]["more"] == true
+        && let (Some(generation), Some(run_id), Some(next), Some(max_bytes)) = (
+            data["generation"].as_str(),
+            data["run_id"].as_str(),
+            data["coverage"]["next"].as_u64(),
+            prepared.diff_max_bytes,
+        )
+    {
+        let mut next_params = serde_json::json!({
+            "generation": generation,
+            "run_id": run_id,
+            "offset_bytes": next,
+            "max_bytes": max_bytes,
+        });
+        if let Some(path) = data["path"].as_str() {
+            next_params["path"] = path.into();
+        }
+        data["coverage"]["next_request"] = serde_json::json!({
+            "operation": "run.diff",
+            "params": next_params,
+        });
+    }
     Ok(data)
 }
 

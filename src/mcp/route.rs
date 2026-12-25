@@ -179,6 +179,13 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
             );
             "run.search"
         }
+        "diff" => {
+            fields.take_into(
+                &mut params,
+                &["generation", "run_id", "path", "offset_bytes", "max_bytes"],
+            );
+            "run.diff"
+        }
         "apply" | "discard" => {
             fields.take_into(&mut params, &["generation", "run_id"]);
             if action == "apply" {
@@ -201,7 +208,7 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
         }
         _ => {
             return Err(
-                "action must be start, matrix, wait, watch, read, search, autopsy, signal, apply, discard, or list"
+                "action must be start, matrix, wait, watch, read, search, autopsy, diff, signal, apply, discard, or list"
                     .into(),
             );
         }

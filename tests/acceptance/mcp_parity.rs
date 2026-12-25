@@ -309,16 +309,33 @@ fn mcp_run_error_lists_all_actions_and_fs_parity_works() -> Result<(), String> {
 
     let mut m = Mcp::open_full(&h)?;
 
-    // rhost_run error message includes apply, discard, autopsy.
+    // rhost_run error message includes apply, discard, autopsy, diff.
     let bad_run = m.call(2, "rhost_run", json!({"host":"gpu","action":"bogus"}))?;
     want_code(&bad_run, "CONFIG_INVALID")?;
     let message = bad_run["error"]["message"].as_str().unwrap_or_default();
-    for action in ["apply", "discard", "autopsy", "signal"] {
+    for action in ["apply", "discard", "autopsy", "diff", "signal"] {
         assert!(
             message.contains(action),
             "rhost_run invalid-action error missing {action:?}: {message}"
         );
     }
+
+    // rhost_run action="diff" routes identically to CLI/request (refuses non-existent run with RUN_NOT_FOUND).
+    let prepared_run = m.call(
+        100,
+        "rhost_admin",
+        json!({"action":"helper_prepare","host":"gpu"}),
+    )?;
+    assert_eq!(prepared_run["ok"], true, "{prepared_run}");
+    let run_gen = prepared_run["data"]["generation"].clone();
+    let missing_id = format!("2000000000-{}", "e".repeat(64));
+    let diff_missing = m.call(
+        101,
+        "rhost_run",
+        json!({"host":"gpu","action":"diff","generation":run_gen,"run_id":missing_id,"max_bytes":4096}),
+    )?;
+    assert_eq!(diff_missing["operation"], "run.diff");
+    want_code(&diff_missing, "RUN_NOT_FOUND")?;
 
     // rhost_edit supports timeout_ms on write/patch and changeset_list.
     let target = h.path("edit-timeout.txt").to_string_lossy().into_owned();

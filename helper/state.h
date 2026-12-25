@@ -57,6 +57,9 @@ int rh_overlay(int directory, const char *cwd);
 int rh_receipt(int directory, const char *cwd);
 int rh_overlay_clear(int directory);
 int rh_decide(uint32_t kind, int dir, const char *key);
+#define RH_DIFF 26u
+int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *filter_path,
+            uint64_t offset, uint32_t max_bytes);
 int rh_parse_start(rh_reader *r, rh_start *q);
 void rh_start_free(rh_start *q);
 void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int startup);

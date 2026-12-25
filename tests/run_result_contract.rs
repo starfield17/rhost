@@ -97,6 +97,36 @@ fn each_operation_owns_its_success_and_failure_payload() {
             "run.signal",
             json!({"run_id": record["run_id"], "delivered": true}),
         ),
+        (
+            "run.diff",
+            json!({
+                "generation": "a".repeat(32),
+                "run_id": record["run_id"],
+                "path": null,
+                "changes": [{
+                    "path": "note.txt",
+                    "operation": "added",
+                    "kind": "regular",
+                    "binary": false,
+                    "whiteout": false,
+                    "before_bytes": 0,
+                    "after_bytes": 3,
+                    "byte_delta": 3
+                }],
+                "changes_truncated": false,
+                "incomplete": false,
+                "diff": "--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1,1 @@\n+hi\n",
+                "diff_truncated": false,
+                "coverage": {
+                    "from": 0,
+                    "next": 48,
+                    "observed_bytes": 48,
+                    "more": false,
+                    "reason": "eof",
+                    "next_request": null
+                }
+            }),
+        ),
     ] {
         let mut result = json!({"schema_version": 9, "operation": operation, "ok": true, "host": "gpu", "data": data, "error": null});
         assert!(schema.is_valid(&result), "{result}");

@@ -21,4 +21,52 @@ fn same_kind_foreign_evidence_is_refused() {
         )
         .is_err()
     );
+    let diff_ok = json!({"generation":expected,"run_id":key});
+    assert!(bind(26, &diff_ok, Some(&expected), Some(&key)).is_ok());
+    assert!(bind(26, &diff_ok, Some(&other), Some(&key)).is_err());
+    assert!(bind(26, &diff_ok, Some(&expected), Some(&foreign)).is_err());
+}
+
+#[test]
+fn run_diff_decode_validates_entries_and_cursor() {
+    let g = "a".repeat(32);
+    let k = format!("2000000000-{}", "b".repeat(64));
+    let mut w = crate::helper::Writer::default();
+    assert!(w.text(&g).is_ok());
+    assert!(w.text(&k).is_ok());
+    assert!(w.text("src").is_ok());
+    w.byte(0);
+    w.byte(0);
+    w.int(1);
+    assert!(w.text("src/lib.rs").is_ok());
+    w.byte(2);
+    w.byte(1);
+    w.byte(0);
+    w.long(10);
+    w.long(15);
+    w.long(0);
+    w.long(4);
+    w.long(10);
+    assert!(w.text("abcd").is_ok());
+    let decoded = super::dto::decode(26, &w.0, false).unwrap_or_else(|e| panic!("decode: {e:?}"));
+    assert_eq!(decoded["path"], "src");
+    assert_eq!(decoded["changes"][0]["operation"], "modified");
+    assert_eq!(decoded["changes"][0]["byte_delta"], 5);
+    assert_eq!(decoded["diff_truncated"], true);
+    assert_eq!(decoded["coverage"]["more"], true);
+    assert_eq!(decoded["coverage"]["next"], 4);
+
+    // Corrupt cursor (next - from != diff.len()) must fail with PROTOCOL_ERROR.
+    let mut bad = crate::helper::Writer::default();
+    assert!(bad.text(&g).is_ok());
+    assert!(bad.text(&k).is_ok());
+    assert!(bad.text("").is_ok());
+    bad.byte(0);
+    bad.byte(0);
+    bad.int(0);
+    bad.long(0);
+    bad.long(99);
+    bad.long(99);
+    assert!(bad.text("ab").is_ok());
+    assert!(super::dto::decode(26, &bad.0, false).is_err());
 }

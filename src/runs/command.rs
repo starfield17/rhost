@@ -63,6 +63,8 @@ pub static FLAGS: &[FlagSpec] = &[
     FlagSpec::value("pattern", true, "literal log search"),
     FlagSpec::value("context-lines", true, "search context lines; default 2"),
     FlagSpec::value("max-matches", true, "search result count; default 32"),
+    FlagSpec::value("path", true, "relative path filter for ephemeral diff"),
+    FlagSpec::value("offset-bytes", true, "diff byte offset for continuation"),
     FlagSpec::value("sig", true, "INT, TERM or KILL"),
 ];
 pub enum Input {
@@ -176,6 +178,14 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "max-matches",
         ],
         ("run", Some("autopsy" | "apply" | "discard")) => &["json", "generation", "if-boot-id"],
+        ("run", Some("diff")) => &[
+            "json",
+            "generation",
+            "if-boot-id",
+            "path",
+            "max-bytes",
+            "offset-bytes",
+        ],
         ("run", Some("signal")) => &["json", "generation", "sig", "if-boot-id"],
         ("run", Some("list")) => &["json", "generation", "if-boot-id", "limit", "cursor"],
         ("run", Some("prune")) => &["json", "generation", "if-boot-id"],
@@ -187,7 +197,7 @@ pub fn help(group: &str, leaf: Option<&str>) -> String {
         "request" => "rhost request --from <file|->\n".to_owned(),
         "helper" => "rhost helper <prepare|status> <host>\n".to_owned(),
         _ if leaf == Some("matrix") => "rhost run [matrix] --at <tree> --hosts <host,...> (--command <script> | --argv-json <argv>) [flags]\n".to_owned(),
-        _ => "rhost run <start|matrix|poll|apply|discard|autopsy|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
+        _ => "rhost run <start|matrix|poll|diff|apply|discard|autopsy|watch|wait|read|search|list|signal|prune> [host] [run_id] [flags]\n"
             .to_owned(),
     };
     let allowed = allowed(group, leaf);
@@ -381,13 +391,31 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                         }
                     }
                 }
-                "poll" | "signal" | "autopsy" | "apply" | "discard" => {
+                "poll" | "signal" | "autopsy" | "apply" | "discard" | "diff" => {
                     if p.operands.len() != 3 {
                         return Err("run operation requires host and run_id".into());
                     }
                     params["run_id"] = json!(p.operand(2));
                     if leaf == "signal" {
                         params["signal"] = json!(p.value("sig").ok_or("--sig is required")?);
+                    } else if leaf == "diff" {
+                        if let Some(path) = p.value("path") {
+                            params["path"] = json!(path);
+                        }
+                        if let Some(value) = p.value("max-bytes") {
+                            params["max_bytes"] = json!(
+                                value
+                                    .parse::<u64>()
+                                    .map_err(|_| "--max-bytes requires an integer")?
+                            );
+                        }
+                        if let Some(value) = p.value("offset-bytes") {
+                            params["offset_bytes"] = json!(
+                                value
+                                    .parse::<u64>()
+                                    .map_err(|_| "--offset-bytes requires an integer")?
+                            );
+                        }
                     } else if leaf == "poll" {
                         params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
                         for (flag, key, default) in [
