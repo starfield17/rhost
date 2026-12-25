@@ -100,19 +100,26 @@ fn execute_call(
         return failure(&q.operation, Some(host), error);
     }
     let mut latest = None;
+    let target = crate::runs::Target {
+        client,
+        host,
+        cancelled,
+        boot_guard: guard.as_ref(),
+        pool,
+    };
     let anchored = q.operation == "run.start"
         && serde_json::from_str::<Value>(q.params.get())
             .is_ok_and(|params| params.get("tree").is_some() || params.get("subdir").is_some());
     let result = if anchored {
-        crate::device::anchored_start(client, host, q.params.get(), cancelled, guard.as_ref())
-    } else if q.operation == "run.wait" {
-        let target = crate::runs::Target {
+        crate::device::anchored_start(
             client,
             host,
+            q.params.get(),
             cancelled,
-            boot_guard: guard.as_ref(),
-            pool,
-        };
+            guard.as_ref(),
+            &mut latest,
+        )
+    } else if q.operation == "run.wait" {
         crate::runs::wait(
             &target,
             q.params.get(),
@@ -157,15 +164,7 @@ fn execute_call(
             | "state.usage"
             | "state.prune"
     ) {
-        crate::runs::execute_params(
-            client,
-            host,
-            &q.operation,
-            q.params.get(),
-            cancelled,
-            guard.as_ref(),
-            pool,
-        )
+        crate::runs::execute_observed(target, &q.operation, q.params.get(), &mut latest)
     } else {
         return failure(
             "request",

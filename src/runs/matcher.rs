@@ -108,17 +108,27 @@ impl MatchSpec {
         })
     }
 
+    pub(super) fn includes(&self, which: u8) -> bool {
+        self.stream.includes(which)
+    }
+
+    #[cfg(test)]
     pub(crate) fn has_end_anchor(&self) -> bool {
         match &self.compiled {
             Compiled::Fixed(_) => false,
-            Compiled::Regex(nfa) => nfa.has_end_anchor,
+            Compiled::Regex(nfa) => nfa.has_end_anchor(),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn find(&self, line: &[u8]) -> Option<(usize, usize)> {
         match &self.compiled {
             Compiled::Fixed(needle) => find_fixed(line, needle),
-            Compiled::Regex(nfa) => nfa.find(line),
+            Compiled::Regex(nfa) => nfa
+                .progress()
+                .scan(nfa, line, true, &|| false)
+                .ok()
+                .flatten(),
         }
     }
 
@@ -167,14 +177,30 @@ pub(crate) struct StreamScanner<'a> {
 
 struct LineBuffer {
     start: u64,
+    dropped: usize,
     bytes: Vec<u8>,
+    progress: Option<super::ere::Progress>,
 }
 
 impl LineBuffer {
-    fn new(start: u64) -> Self {
+    fn new(spec: &MatchSpec, start: u64) -> Self {
         Self {
             start,
+            dropped: 0,
             bytes: Vec::new(),
+            progress: match &spec.compiled {
+                Compiled::Fixed(_) => None,
+                Compiled::Regex(nfa) => Some(nfa.progress()),
+            },
+        }
+    }
+
+    fn reset(&mut self, start: u64) {
+        self.start = start;
+        self.dropped = 0;
+        self.bytes.clear();
+        if let Some(p) = &mut self.progress {
+            p.reset();
         }
     }
 
@@ -182,8 +208,50 @@ impl LineBuffer {
         if self.bytes.len() > MAX_PENDING_BYTES {
             let drop = self.bytes.len() - PENDING_OVERLAP_BYTES;
             self.bytes.drain(..drop);
-            self.start = self.start.saturating_add(drop as u64);
+            self.dropped += drop;
         }
+    }
+
+    fn pending(&self) -> usize {
+        self.progress
+            .as_ref()
+            .map_or(0, |p| self.dropped + self.bytes.len() - p.offset)
+    }
+
+    fn evaluate(
+        &mut self,
+        spec: &MatchSpec,
+        which: u8,
+        end: bool,
+        next: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<MatchHit>, Error> {
+        let line = strip_cr(&self.bytes);
+        let found = match (&spec.compiled, &mut self.progress) {
+            (Compiled::Regex(nfa), Some(progress)) => {
+                progress.scan(nfa, &line[progress.offset - self.dropped..], end, cancelled)?
+            }
+            (Compiled::Fixed(needle), _) => {
+                find_fixed(line, needle).map(|(a, b)| (a + self.dropped, b + self.dropped))
+            }
+            _ => return Err(crate::helper::codec::protocol("missing matcher state")),
+        };
+        Ok(found.map(|(a, b)| {
+            let pending = if end { 0 } else { self.pending() };
+            let visible = &line[..line.len().min(self.bytes.len() - pending)];
+            let (line, truncated) = bounded_snippet(
+                visible,
+                a.saturating_sub(self.dropped),
+                b.saturating_sub(self.dropped),
+            );
+            MatchHit {
+                stream: if which == 1 { "stdout" } else { "stderr" },
+                offset: self.start + a as u64,
+                next: next - pending as u64,
+                line,
+                truncated: truncated || self.dropped > 0,
+            }
+        }))
     }
 }
 
@@ -191,88 +259,69 @@ impl<'a> StreamScanner<'a> {
     pub(crate) fn new(spec: &'a MatchSpec, stdout_from: u64, stderr_from: u64) -> Self {
         Self {
             spec,
-            streams: [LineBuffer::new(stdout_from), LineBuffer::new(stderr_from)],
+            streams: [
+                LineBuffer::new(spec, stdout_from),
+                LineBuffer::new(spec, stderr_from),
+            ],
         }
     }
 
-    /// Scans newly arrived bytes for `which` (1 = stdout, 2 = stderr).
+    pub(super) fn pending(&self, index: usize) -> usize {
+        self.streams[index].pending()
+    }
+
+    #[cfg(test)]
     pub(crate) fn push(&mut self, which: u8, chunk_from: u64, bytes: &[u8]) -> Option<MatchHit> {
-        if bytes.is_empty() || !self.spec.stream.includes(which) {
-            return None;
+        self.push_checked(which, chunk_from, bytes, &|| false)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    pub(super) fn push_checked(
+        &mut self,
+        which: u8,
+        mut chunk_from: u64,
+        bytes: &[u8],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<MatchHit>, Error> {
+        if !self.spec.includes(which) {
+            return Ok(None);
         }
-        let idx = usize::from(which - 1);
-        let stream_name = if which == 1 { "stdout" } else { "stderr" };
-        let buf = &mut self.streams[idx];
-        if buf.bytes.is_empty() {
-            buf.start = chunk_from;
-        }
-        let mut cursor = 0usize;
-        while cursor < bytes.len() {
-            if let Some(rel_nl) = bytes[cursor..].iter().position(|&b| b == b'\n') {
-                let piece = &bytes[cursor..cursor + rel_nl];
-                buf.bytes.extend_from_slice(piece);
-                let line_end = chunk_from + (cursor + rel_nl + 1) as u64;
-                let line_bytes = strip_cr(&buf.bytes);
-                if let Some((start, end)) = self.spec.find(line_bytes) {
-                    let offset = buf.start.saturating_add(start as u64);
-                    let (line, truncated) = bounded_snippet(line_bytes, start, end);
-                    return Some(MatchHit {
-                        stream: stream_name,
-                        offset,
-                        next: line_end,
-                        line,
-                        truncated,
-                    });
-                }
-                buf.bytes.clear();
-                buf.start = line_end;
-                cursor += rel_nl + 1;
+        let buf = &mut self.streams[usize::from(which - 1)];
+        for piece in bytes.split_inclusive(|&b| b == b'\n') {
+            if cancelled() {
+                return Err(super::wait::interrupted("REMOTE_COMMAND_CANCELLED"));
+            }
+            let next = chunk_from + piece.len() as u64;
+            let end = piece.ends_with(b"\n");
+            buf.bytes
+                .extend_from_slice(piece.strip_suffix(b"\n").unwrap_or(piece));
+            if let Some(hit) = buf.evaluate(self.spec, which, end, next, cancelled)? {
+                return Ok(Some(hit));
+            }
+            if end {
+                buf.reset(next);
             } else {
-                buf.bytes.extend_from_slice(&bytes[cursor..]);
-                cursor = bytes.len();
-                let line_bytes = strip_cr(&buf.bytes);
-                if !self.spec.has_end_anchor()
-                    && let Some((start, end)) = self.spec.find(line_bytes)
-                {
-                    let offset = buf.start.saturating_add(start as u64);
-                    let next = buf.start.saturating_add(buf.bytes.len() as u64);
-                    let (line, truncated) = bounded_snippet(line_bytes, start, end);
-                    return Some(MatchHit {
-                        stream: stream_name,
-                        offset,
-                        next,
-                        line,
-                        truncated,
-                    });
-                }
                 buf.trim_overflow();
             }
+            chunk_from = next;
         }
-        None
+        Ok(None)
     }
 
-    /// Evaluates trailing unterminated lines once streams reach EOF or terminal state.
-    pub(crate) fn finish_eof(&self, out_eof: bool, err_eof: bool) -> Option<MatchHit> {
-        for (idx, (which, eof)) in [(1u8, out_eof), (2u8, err_eof)].into_iter().enumerate() {
-            if !eof || !self.spec.stream.includes(which) {
-                continue;
-            }
-            let buf = &self.streams[idx];
-            if buf.bytes.is_empty() {
-                continue;
-            }
-            let line_bytes = strip_cr(&buf.bytes);
-            if let Some((start, end)) = self.spec.find(line_bytes) {
-                let offset = buf.start.saturating_add(start as u64);
-                let next = buf.start.saturating_add(buf.bytes.len() as u64);
-                let (line, truncated) = bounded_snippet(line_bytes, start, end);
-                return Some(MatchHit {
-                    stream: if which == 1 { "stdout" } else { "stderr" },
-                    offset,
-                    next,
-                    line,
-                    truncated,
-                });
+    pub(crate) fn finish_eof(&mut self, out_eof: bool, err_eof: bool) -> Option<MatchHit> {
+        for (idx, eof) in [out_eof, err_eof].into_iter().enumerate() {
+            let buf = &mut self.streams[idx];
+            let which = idx as u8 + 1;
+            if eof && self.spec.includes(which) && !buf.bytes.is_empty() {
+                let next = buf.start + (buf.dropped + buf.bytes.len()) as u64;
+                let hit = buf
+                    .evaluate(self.spec, which, true, next, &|| false)
+                    .ok()
+                    .flatten();
+                buf.reset(next);
+                if hit.is_some() {
+                    return hit;
+                }
             }
         }
         None

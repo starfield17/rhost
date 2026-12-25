@@ -12,7 +12,6 @@ fn usage(message: impl Into<String>) -> Error {
 pub(super) struct Nfa {
     states: Vec<State>,
     start: usize,
-    pub has_end_anchor: bool,
 }
 
 #[derive(Clone)]
@@ -122,17 +121,6 @@ enum Expr {
     },
 }
 
-impl Expr {
-    fn has_end_anchor(&self) -> bool {
-        match self {
-            Self::AnchorEnd => true,
-            Self::Concat(parts) | Self::Alt(parts) => parts.iter().any(Self::has_end_anchor),
-            Self::Repeat { inner, .. } => inner.has_end_anchor(),
-            _ => false,
-        }
-    }
-}
-
 struct Parser {
     chars: Vec<char>,
     pos: usize,
@@ -219,6 +207,9 @@ impl Parser {
         if let Some((min, max)) = quant {
             if matches!(self.peek(), Some('*' | '+' | '?' | '{')) {
                 return Err(usage("repeated quantifier in regex"));
+            }
+            if max == Some(0) || matches!(atom, Expr::Empty) {
+                return Ok(Expr::Empty);
             }
             return Ok(Expr::Repeat {
                 inner: Box::new(atom),
@@ -368,11 +359,15 @@ impl Parser {
 
 struct Compiler {
     states: Vec<State>,
+    work: usize,
 }
 
 impl Compiler {
     fn new() -> Self {
-        Self { states: Vec::new() }
+        Self {
+            states: Vec::new(),
+            work: 65536,
+        }
     }
 
     fn push(&mut self, state: State) -> Result<usize, Error> {
@@ -385,6 +380,16 @@ impl Compiler {
     }
 
     fn compile_into(&mut self, expr: &Expr, next: usize) -> Result<usize, Error> {
+        // Count visits independently of emitted states, including empty nodes
+        // and the work needed to copy expanded character classes.
+        let cost = match expr {
+            Expr::Class(class) => 1 + class.items.len(),
+            _ => 1,
+        };
+        self.work = self
+            .work
+            .checked_sub(cost)
+            .ok_or_else(|| usage("regex exceeds compilation work limit"))?;
         match expr {
             Expr::Empty => Ok(next),
             Expr::Char(ch) => self.push(State::Char(*ch, next)),
@@ -442,14 +447,12 @@ impl Compiler {
 impl Nfa {
     pub(super) fn compile(pattern: &str) -> Result<Self, Error> {
         let ast = Parser::new(pattern).parse()?;
-        let has_end_anchor = ast.has_end_anchor();
         let mut compiler = Compiler::new();
         let match_state = compiler.push(State::Match)?;
         let start = compiler.compile_into(&ast, match_state)?;
         Ok(Self {
             states: compiler.states,
             start,
-            has_end_anchor,
         })
     }
 
@@ -486,76 +489,127 @@ impl Nfa {
         }
     }
 
-    /// Finds the leftmost-longest match `(start_byte, end_byte)` in `line`.
-    pub(super) fn find(&self, line: &[u8]) -> Option<(usize, usize)> {
-        let n = self.states.len();
-        let mut curr = vec![None; n];
-        let mut next = vec![None; n];
-        let mut stack = Vec::with_capacity(32);
-        let mut best: Option<(usize, usize)> = None;
+    #[cfg(test)]
+    pub(super) fn has_end_anchor(&self) -> bool {
+        self.states.iter().any(|s| matches!(s, State::AnchorEnd(_)))
+    }
 
-        let mut offset = 0usize;
-        while offset < line.len() {
-            let (ch, width) = decode_char(&line[offset..]);
-            let at_start = offset == 0;
-            if best.is_none() {
-                self.add_state(&mut curr, &mut stack, self.start, offset, at_start, false);
-            }
-            if let Some(start) = curr[0] {
-                record_best(&mut best, start, offset);
-            }
-            next.fill(None);
-            let next_offset = offset + width;
-            let next_at_end = next_offset == line.len();
-            for (id, origin) in curr.iter().copied().enumerate() {
-                let Some(origin) = origin else {
-                    continue;
-                };
-                if let Some((best_start, _)) = best
-                    && origin > best_start
-                {
-                    continue;
-                }
-                let target = match self.states.get(id) {
-                    Some(State::Char(expected, target)) if *expected == ch => Some(*target),
-                    Some(State::Any(target)) if ch != '\n' => Some(*target),
-                    Some(State::Class(class, target)) if class.matches(ch) => Some(*target),
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    self.add_state(&mut next, &mut stack, target, origin, false, next_at_end);
-                }
-            }
-            std::mem::swap(&mut curr, &mut next);
-            offset = next_offset;
+    pub(super) fn progress(&self) -> Progress {
+        Progress {
+            curr: vec![None; self.states.len()],
+            next: vec![None; self.states.len()],
+            stack: Vec::with_capacity(32),
+            offset: 0,
+            best: None,
         }
+    }
+}
 
-        let at_start = line.is_empty();
-        if best.is_none() {
-            self.add_state(
-                &mut curr,
-                &mut stack,
-                self.start,
-                line.len(),
-                at_start,
-                true,
+/// State for one logical line. Origins are independent of the display buffer.
+pub(super) struct Progress {
+    curr: Vec<Option<usize>>,
+    next: Vec<Option<usize>>,
+    stack: Vec<(usize, usize)>,
+    pub offset: usize,
+    best: Option<(usize, usize)>,
+}
+
+impl Progress {
+    pub fn reset(&mut self) {
+        self.curr.fill(None);
+        self.offset = 0;
+        self.best = None;
+    }
+
+    pub fn scan(
+        &mut self,
+        nfa: &Nfa,
+        bytes: &[u8],
+        end: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<(usize, usize)>, Error> {
+        let mut rest = bytes;
+        let stride = (16384 / nfa.states.len()).clamp(1, 512);
+        let mut until_check = 0;
+        while !rest.is_empty() {
+            if until_check == 0 {
+                if cancelled() {
+                    return Err(super::wait::interrupted("REMOTE_COMMAND_CANCELLED"));
+                }
+                until_check = stride;
+            }
+            until_check -= 1;
+            let Some((ch, width)) = decode_char(rest, end) else {
+                break;
+            };
+            if self.best.is_none() {
+                nfa.add_state(
+                    &mut self.curr,
+                    &mut self.stack,
+                    nfa.start,
+                    self.offset,
+                    self.offset == 0,
+                    false,
+                );
+            }
+            if let Some(start) = self.curr[0] {
+                record_best(&mut self.best, start, self.offset);
+            }
+            self.next.fill(None);
+            for (id, origin) in self.curr.iter().copied().enumerate() {
+                let Some(origin) = origin else { continue };
+                if self.best.is_some_and(|(start, _)| origin > start) {
+                    continue;
+                }
+                let target = match &nfa.states[id] {
+                    State::Char(expected, target) if *expected == ch => *target,
+                    State::Any(target) if ch != '\n' => *target,
+                    State::Class(class, target) if class.matches(ch) => *target,
+                    _ => continue,
+                };
+                nfa.add_state(
+                    &mut self.next,
+                    &mut self.stack,
+                    target,
+                    origin,
+                    false,
+                    false,
+                );
+            }
+            std::mem::swap(&mut self.curr, &mut self.next);
+            self.offset += width;
+            rest = &rest[width..];
+        }
+        if self.best.is_none() {
+            nfa.add_state(
+                &mut self.curr,
+                &mut self.stack,
+                nfa.start,
+                self.offset,
+                self.offset == 0,
+                end,
             );
         }
-        let mut end_stack = Vec::new();
-        for (id, origin) in curr.iter().copied().enumerate() {
-            if let Some(origin) = origin
-                && let Some(State::AnchorEnd(target)) = self.states.get(id)
-            {
-                end_stack.push((*target, origin));
+        if end {
+            for (id, state) in nfa.states.iter().enumerate() {
+                if let State::AnchorEnd(target) = state
+                    && let Some(origin) = self.curr[id]
+                {
+                    nfa.add_state(
+                        &mut self.curr,
+                        &mut self.stack,
+                        *target,
+                        origin,
+                        self.offset == 0,
+                        true,
+                    );
+                }
             }
         }
-        for (target, origin) in end_stack {
-            self.add_state(&mut curr, &mut stack, target, origin, at_start, true);
+        if let Some(start) = self.curr[0] {
+            record_best(&mut self.best, start, self.offset);
         }
-        if let Some(start) = curr[0] {
-            record_best(&mut best, start, line.len());
-        }
-        best
+        Ok(self.best)
     }
 }
 
@@ -570,21 +624,18 @@ fn record_best(best: &mut Option<(usize, usize)>, start: usize, end: usize) {
     }
 }
 
-fn decode_char(bytes: &[u8]) -> (char, usize) {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text
-            .chars()
-            .next()
-            .map_or(('\u{FFFD}', 1), |ch| (ch, ch.len_utf8())),
-        Err(err) => {
-            let valid = err.valid_up_to();
-            if valid > 0
-                && let Ok(prefix) = std::str::from_utf8(&bytes[..valid])
-                && let Some(ch) = prefix.chars().next()
-            {
-                return (ch, ch.len_utf8());
-            }
-            ('\u{FFFD}', 1)
-        }
+// Inspect at most one scalar. A short valid prefix stays pending until EOF.
+fn decode_char(bytes: &[u8], end: bool) -> Option<(char, usize)> {
+    let width = match *bytes.first()? {
+        b @ 0..=127 => return Some((char::from(b), 1)),
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => return Some((char::REPLACEMENT_CHARACTER, 1)),
+    };
+    match std::str::from_utf8(&bytes[..width.min(bytes.len())]) {
+        Ok(text) => Some((text.chars().next()?, width)),
+        Err(e) if !end && e.error_len().is_none() => None,
+        Err(_) => Some((char::REPLACEMENT_CHARACTER, 1)),
     }
 }

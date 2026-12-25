@@ -110,3 +110,61 @@ fn redos_pattern_runs_in_linear_time() -> Result<(), Error> {
     assert_eq!(spec.find(input.as_bytes()), None);
     Ok(())
 }
+
+#[test]
+fn empty_repetitions_are_folded_and_compilation_work_is_bounded() -> Result<(), Error> {
+    let empty = MatchSpec::parse("((((a{0}){255}){255}){255}){255}b", Some("regex"), None)?;
+    assert_eq!(empty.find(b"ab"), Some((1, 2)));
+    assert!(MatchSpec::parse("((a{0}b{0}){255}){255}", Some("regex"), None).is_err());
+    Ok(())
+}
+
+#[test]
+fn regex_progress_survives_long_lines_and_obeys_cancellation() -> Result<(), Error> {
+    let text = vec![b'x'; 1_048_576];
+    let spec = MatchSpec::parse("^a.*Z$", Some("regex"), None)?;
+    let mut scanner = StreamScanner::new(&spec, 11, 0);
+    assert!(scanner.push(1, 11, b"a").is_none());
+    for (i, chunk) in text.chunks(16384).enumerate() {
+        assert!(scanner.push(1, 12 + (i * 16384) as u64, chunk).is_none());
+    }
+    let hit = scanner.push(1, 12 + text.len() as u64, b"Z\n");
+    assert!(hit.is_some_and(|m| m.offset == 11 && m.truncated && m.next == 14 + text.len() as u64));
+    let anchored = MatchSpec::parse("^x+Z", Some("regex"), None)?;
+    let mut s = StreamScanner::new(&anchored, 0, 0);
+    assert!(s.push(1, 0, b"a").is_none());
+    assert!(s.push(1, 1, &text[..70000]).is_none());
+    assert!(s.push(1, 70001, b"Z\n").is_none());
+    let checks = std::cell::Cell::new(0);
+    let result = s.push_checked(1, 70003, &text, &|| {
+        checks.set(checks.get() + 1);
+        checks.get() > 4
+    });
+    assert!(result.is_err_and(|e| e.code == "REMOTE_COMMAND_CANCELLED"));
+    Ok(())
+}
+
+#[test]
+fn utf8_and_end_assertions_are_incremental_per_branch() -> Result<(), Error> {
+    let spec = MatchSpec::parse("[^🦀]", Some("regex"), None)?;
+    for split in 1..4 {
+        let mut scan = StreamScanner::new(&spec, 0, 0);
+        let bytes = "🦀".as_bytes();
+        assert!(scan.push(1, 0, &bytes[..split]).is_none());
+        assert_eq!(scan.pending(0), split);
+        assert!(scan.push(1, split as u64, &bytes[split..]).is_none());
+        assert_eq!(scan.pending(0), 0);
+        assert!(
+            scan.push(1, 4, b"x")
+                .is_some_and(|m| m.offset == 4 && m.next == 5)
+        );
+    }
+    let spec = MatchSpec::parse("READY|DONE$", Some("regex"), None)?;
+    let mut s = StreamScanner::new(&spec, 0, 0);
+    assert!(s.push(1, 0, b"DONE").is_none());
+    assert!(s.push(1, 4, b"!\nREA").is_none());
+    assert!(s.push(1, 9, b"DY").is_some_and(|m| m.offset == 6));
+    assert!(s.push(2, 0, b"DONE\r").is_none());
+    assert!(s.push(2, 5, b"\n").is_some_and(|m| m.next == 6));
+    Ok(())
+}

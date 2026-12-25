@@ -153,6 +153,88 @@ impl Watch {
         Ok(data)
     }
 
+    /// The matching extension returns the same bound snapshot before and
+    /// after DATA. A hit can cancel the page without losing its status.
+    pub(super) fn scan(
+        &self,
+        helper: &Helper<'_>,
+        pool: &mux::Pool,
+        selected: u8,
+        snapshot: &mut Option<Value>,
+        mut consume: impl FnMut(u8, &[u8]) -> Result<bool, Error>,
+    ) -> Result<Value, Error> {
+        self.validate()?;
+        let mut body = super::logs::identity(&self.generation, &self.run_id)?;
+        let from = [
+            self.stdout_since.unwrap_or(0),
+            self.stderr_since.unwrap_or(0),
+        ];
+        let mut next = from;
+        for offset in from {
+            body.long(offset);
+        }
+        let cap = self.max_bytes.unwrap_or(4096);
+        body.int(self.wait_ms);
+        body.int(cap);
+        body.byte(selected);
+        let mut matched = false;
+        let reply = helper.mux(
+            Some(pool),
+            mux::FOLLOW,
+            body,
+            self.wait_ms,
+            |kind, bytes| {
+                if kind == mux::SNAPSHOT && snapshot.is_none() {
+                    let value = self.decode(mux::FOLLOW, &crate::helper::codec::result(bytes)?)?;
+                    *snapshot = Some(value);
+                    return Ok(());
+                }
+                let evidence = snapshot
+                    .as_ref()
+                    .ok_or_else(|| protocol("missing FOLLOW snapshot"))?;
+                let mut r = Reader::new(bytes);
+                let which = r.byte()?;
+                if kind != mux::DATA || !(1..=2).contains(&which) || selected & which == 0 {
+                    return Err(protocol("unexpected matching event"));
+                }
+                let index = usize::from(which - 1);
+                let offset = r.long()?;
+                let chunk = r.bytes()?;
+                r.done()?;
+                let end = offset
+                    .checked_add(chunk.len() as u64)
+                    .ok_or_else(|| protocol("FOLLOW overflow"))?;
+                let name = ["stdout", "stderr"][index];
+                if offset != next[index]
+                    || chunk.is_empty()
+                    || end - from[index] > u64::from(cap)
+                    || evidence[name]["retained_bytes"]
+                        .as_u64()
+                        .is_none_or(|kept| end > kept)
+                {
+                    return Err(protocol("inconsistent matching DATA"));
+                }
+                next[index] = end;
+                matched = consume(which, chunk)?;
+                if matched {
+                    // Stop only this FOLLOW worker. The Run belongs to its monitor.
+                    return Err(super::wait::interrupted("REMOTE_COMMAND_CANCELLED"));
+                }
+                Ok(())
+            },
+        );
+        if matched {
+            return snapshot
+                .take()
+                .ok_or_else(|| protocol("missing match evidence"));
+        }
+        let page = self.decode(mux::FOLLOW, &reply?)?;
+        if snapshot.as_ref().is_some_and(|early| early != &page) {
+            return Err(protocol("FOLLOW snapshot changed within page"));
+        }
+        Ok(page)
+    }
+
     fn decode(&self, kind: u32, body: &[u8]) -> Result<Value, Error> {
         let value = super::dto::decode(kind, body, true)?;
         super::dto::bind(kind, &value, Some(&self.generation), Some(&self.run_id))?;

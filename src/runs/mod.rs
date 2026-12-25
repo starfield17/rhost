@@ -30,6 +30,27 @@ pub(crate) fn execute_params(
     boot_guard: Option<&crate::domain::BootId>,
     pool: Option<&crate::helper::mux::Pool>,
 ) -> Result<Value, Error> {
+    execute_observed(
+        Target {
+            client,
+            host,
+            cancelled,
+            boot_guard,
+            pool,
+        },
+        operation,
+        params,
+        &mut None,
+    )
+}
+
+pub(crate) fn execute_observed(
+    target: Target<'_>,
+    operation: &str,
+    params: &str,
+    latest: &mut Option<Value>,
+) -> Result<Value, Error> {
+    let host = target.host;
     let policy = crate::policy::for_host(host)?;
     policy.check_operation(operation)?;
     if operation == "run.start" {
@@ -51,18 +72,11 @@ pub(crate) fn execute_params(
             )?;
         }
     }
-    let target = Target {
-        client,
-        host,
-        cancelled,
-        boot_guard,
-        pool,
-    };
     if operation == "run.start"
         && let Some(start_match) = extract_start_match(&target, params)?
     {
         let local_pool = crate::helper::mux::Pool::default();
-        let active_pool = pool.unwrap_or(&local_pool);
+        let active_pool = target.pool.unwrap_or(&local_pool);
         let pooled_target = Target {
             pool: Some(active_pool),
             ..target
@@ -88,9 +102,17 @@ pub(crate) fn execute_params(
                 wait_ms: start_match.wait_ms,
                 spec: &start_match.spec,
                 ephemeral: start_match.ephemeral,
-                initial_receipt: started.get("receipt").cloned(),
+                initial: &started,
             },
-        );
+        )
+        .map_err(|mut error| {
+            *latest = Some(serde_json::json!({"run":started["run"],"stale":true}));
+            error.retryable = false;
+            error.with_recovery(crate::domain::Recovery::observe(
+                crate::domain::Phase::Observation,
+                crate::domain::Submission::Confirmed,
+            ))
+        });
     }
     assist::execute(&target, operation, params, |resolved| {
         execute_explicit(&target, operation, resolved)

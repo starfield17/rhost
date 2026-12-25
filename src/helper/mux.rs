@@ -23,6 +23,7 @@ pub(crate) use tcp::{TcpEvent, TcpOpenError, TcpStream};
 pub const FOLLOW: u32 = 11;
 pub const DATA: u32 = 12;
 pub const COMPLETION: u32 = 13;
+pub const SNAPSHOT: u32 = 27;
 const CANCEL: u32 = 14;
 pub(super) const FILES: u32 = 15;
 pub const TCP_OPEN: u32 = 16;
@@ -68,7 +69,7 @@ impl Frame {
         if id == 0
             || reply & REPLY == 0
             || (!(2..=COMPLETION).contains(&kind)
-                && !matches!(kind, LAZY | FETCH)
+                && !matches!(kind, LAZY | FETCH | SNAPSHOT)
                 && kind != LISTEN
                 && kind != FILES
                 && !(TCP_OPEN..=TCP_CLOSE).contains(&kind))
@@ -157,7 +158,7 @@ impl Routing {
             let last = frame.kind == *kind;
             let expected = last
                 || (*kind == LAZY && frame.kind == FETCH)
-                || (*kind == FOLLOW && matches!(frame.kind, DATA | COMPLETION));
+                || (*kind == FOLLOW && matches!(frame.kind, DATA | COMPLETION | SNAPSHOT));
             if !expected {
                 break;
             }

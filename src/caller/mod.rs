@@ -327,15 +327,22 @@ pub(crate) fn run_cursor(host: &str, id: &str) -> RunCursor {
         .map_or_else(RunCursor::default, |entry| entry.value)
 }
 
-pub(crate) fn observe_run(host: &str, id: &str, cursor: RunCursor) {
+pub(crate) fn observe_run(host: &str, id: &str, stdout: Option<u64>, stderr: Option<u64>) {
     update(host, |ledger| {
-        ledger.run_cursors.insert(
-            id.to_owned(),
-            Entry {
-                value: cursor,
+        let entry = ledger
+            .run_cursors
+            .entry(id.to_owned())
+            .or_insert_with(|| Entry {
+                value: RunCursor::default(),
                 observed_unix: now(),
-            },
-        );
+            });
+        if let Some(next) = stdout {
+            entry.value.stdout_next = next;
+        }
+        if let Some(next) = stderr {
+            entry.value.stderr_next = next;
+        }
+        entry.observed_unix = now();
     });
 }
 

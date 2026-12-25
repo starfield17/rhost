@@ -553,3 +553,117 @@ mod sandbox;
 
 #[path = "run_cli/workspace.rs"]
 mod workspace;
+
+#[test]
+fn confirmed_start_preserves_automatic_identity_on_failed_follow_or_receipt() -> std::io::Result<()>
+{
+    for ephemeral in [false, true] {
+        let f = Fixture::new();
+        let (g, _) = namespace(&f);
+        let project = f.root.join("work");
+        std::fs::create_dir(&project)?;
+        let runs = f.root.join("state/runs");
+        // Inject failure only after the zero-wait submission has been acknowledged.
+        let fault = if ephemeral {
+            "set -- *; mkdir \"$1/receipt\""
+        } else {
+            "mv */stdout saved-output; printf after"
+        };
+        let script = format!(
+            "sleep 0.4; cd {} && {fault}",
+            rhost::shell::quote(&runs.to_string_lossy())
+        );
+        let request = message(
+            "run.start",
+            json!({"cwd":project,"program":{"argv":["/bin/sh","-c",script]},
+           "ephemeral":ephemeral,"wait_ms":5000,"until_match":"never"}),
+        );
+        let response = f.request(&request);
+        if ephemeral && response["error"]["code"] == "UNSUPPORTED" {
+            assert_eq!(response["ok"], false);
+            continue;
+        }
+        assert_eq!(response["ok"], false, "{response}");
+        assert_eq!(response["error"]["code"], "STATE_UNAVAILABLE", "{response}");
+        assert_eq!(response["data"]["stale"], true, "{response}");
+        assert_eq!(response["data"]["run"]["generation"], g);
+        let id = response["data"]["run"]["run_id"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(!id.is_empty() && runs.join(id).join("status").is_file());
+        assert_eq!(response["error"]["retryable"], false);
+        assert_eq!(
+            response["error"]["recovery"],
+            json!({"stage":"observation","submission":"confirmed","action":"retry_observation"})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn matching_consumes_only_selected_streams_and_requires_real_eof() {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let p = launch(
+        &f,
+        &g,
+        expiry,
+        "printf 'first\\nsecond\\n' >&2; printf 'READY\\n'",
+    );
+    let id = &p["key"];
+    let launched = f.request(&message("run.start", p.clone()));
+    assert_eq!(launched["ok"], true, "{launched}");
+    let scan = |stream: &str, pattern: &str| {
+        f.request(&message("run.wait",json!({"generation":g,"run_id":id,"until_match":pattern,"from_offset":"last","match_stream":stream,"timeout_ms":3000})))
+    };
+    let first = scan("stderr", "first");
+    assert_eq!(first["data"]["stderr"]["next"], 6, "{first}");
+    assert_eq!(first["data"]["stdout"]["next"], 0);
+    let out = scan("stdout", "READY");
+    assert_eq!(out["data"]["match"]["matched"], true, "{out}");
+    assert_eq!(out["data"]["stderr"]["next"], 6);
+    let second = scan("stderr", "second");
+    assert_eq!(second["data"]["match"]["offset"], 6, "{second}");
+    assert_eq!(second["data"]["stdout"]["next"], 6);
+
+    let mut p = launch(&f, &g, expiry, "printf DONE; (sleep 1; printf later) &");
+    p["key"] = json!(format!("{expiry}-{}", "7".repeat(64)));
+    let launched = f.request(&message("run.start", p.clone()));
+    assert_eq!(launched["ok"], true, "{launched}");
+    let ended=f.request(&message("run.wait",json!({"generation":g,"run_id":p["key"],"until_match":"DONE$","match_mode":"regex","timeout_ms":3000})));
+    assert_eq!(ended["data"]["match"]["matched"], false, "{ended}");
+    assert_eq!(ended["data"]["run"]["status"], "exited");
+    let _ = finished(&f, &g, &p["key"]);
+}
+
+#[test]
+fn matching_data_survives_failure_later_in_the_same_follow() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let p = launch(
+        &f,
+        &g,
+        expiry,
+        "printf 'READY\\nextra\\n'; printf ignored >&2",
+    );
+    let id = &p["key"];
+    let started = f.request(&message("run.start", p.clone()));
+    assert_eq!(started["ok"], true, "{started}");
+    let _ = finished(&f, &g, id);
+    // The helper sends stdout first. Opening stderr then fails before its final receipt.
+    let dir = f
+        .root
+        .join("state/runs")
+        .join(id.as_str().unwrap_or_default());
+    std::fs::rename(dir.join("stderr"), dir.join("saved-err"))?;
+    let matched = f.request(&message(
+        "run.wait",
+        json!({"generation":g,"run_id":id,
+        "until_match":"READY","timeout_ms":3000}),
+    ));
+    assert_eq!(matched["ok"], true, "{matched}");
+    assert_eq!(matched["data"]["match"]["matched"], true);
+    assert_eq!(matched["data"]["stdout"]["next"], 6);
+    assert_eq!(matched["data"]["stderr"]["next"], 0);
+    Ok(())
+}

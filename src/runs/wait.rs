@@ -6,7 +6,7 @@ use super::{
     matcher::{MatchSpec, StreamScanner, usage},
 };
 use crate::{
-    caller::{self, RunCursor},
+    caller,
     domain::{Phase, Recovery, Submission},
     helper::{Helper, mux::Pool},
     remote::Error,
@@ -95,14 +95,7 @@ pub(super) fn observe(host: &str, id: &str, page: &Value) {
         page["stdout"]["next"].as_u64(),
         page["stderr"]["next"].as_u64(),
     ) {
-        caller::observe_run(
-            host,
-            id,
-            RunCursor {
-                stdout_next,
-                stderr_next,
-            },
-        );
+        caller::observe_run(host, id, Some(stdout_next), Some(stderr_next));
     }
 }
 
@@ -235,7 +228,7 @@ pub(super) struct StartWait<'a> {
     pub wait_ms: u32,
     pub spec: &'a MatchSpec,
     pub ephemeral: bool,
-    pub initial_receipt: Option<Value>,
+    pub initial: &'a Value,
 }
 
 pub(super) fn wait_for_start_match(
@@ -283,24 +276,11 @@ pub(super) fn wait_for_start_match(
                 let tails = TailOutput::from_snapshot(&snapshot)?;
                 (snapshot, tails)
             } else {
-                // Capture a single immediate snapshot when timeout fired before the first page.
-                let fresh = Helper::new(target.client, target.host)
-                    .with_cancellation(local_cancelled)
-                    .with_boot_guard(target.boot_guard);
-                let body = logs::identity(start.generation, start.run_id)?;
-                let mut snap = Watch {
-                    generation: start.generation.to_owned(),
-                    run_id: start.run_id.to_owned(),
-                    wait_ms: 0,
-                    stdout_since: Some(0),
-                    stderr_since: Some(0),
-                    max_bytes: Some(4096),
-                }
-                .execute(&fresh, Some(pool), body, None)?;
+                // Submission bytes have not been examined. Retain the confirmed
+                // status but leave both resume offsets at their starting point.
+                let mut snap = start.initial.clone();
                 snap["match"] = start.spec.unmatched_json();
-                observe(target.host, start.run_id, &snap);
-                let tails = TailOutput::from_snapshot(&snap)?;
-                (snap, tails)
+                (snap, TailOutput::new(4096, [0, 0]))
             }
         }
         Err(error) => return Err(error),
@@ -312,8 +292,8 @@ pub(super) fn wait_for_start_match(
         "stale": false,
         "match": page["match"],
     });
-    if let Some(receipt) = start.initial_receipt {
-        observation["receipt"] = receipt;
+    if let Some(receipt) = start.initial.get("receipt") {
+        observation["receipt"] = receipt.clone();
     } else if start.ephemeral && observation["run"]["status"] == "exited" {
         let poll_params = json!({
             "generation": start.generation,
@@ -327,12 +307,12 @@ pub(super) fn wait_for_start_match(
             pool: Some(pool),
             ..*target
         };
-        if let Ok(polled) =
-            super::execute_explicit(&poll_target, "run.poll", &poll_params.to_string())
-            && let Some(receipt) = polled.get("receipt")
-        {
-            observation["receipt"] = receipt.clone();
-        }
+        let polled = super::execute_explicit(&poll_target, "run.poll", &poll_params.to_string())?;
+        observation["receipt"] = polled
+            .get("receipt")
+            .filter(|r| r["ephemeral_id"] == start.run_id)
+            .cloned()
+            .ok_or_else(|| Error::new("STATE_UNAVAILABLE", "missing ephemeral receipt"))?;
     }
     Ok(observation)
 }
@@ -357,8 +337,11 @@ fn match_loop(
     let scan_cap = user_cap.clamp(65536, 1_048_576) as u32;
     let out_start = watch.stdout_since.unwrap_or(0);
     let err_start = watch.stderr_since.unwrap_or(0);
-    let mut tails = TailOutput::new(user_cap, [out_start, err_start]);
+    // Keep room to withhold a partial scalar or CR until the next frame.
+    let mut tails = TailOutput::new(user_cap + 4, [out_start, err_start]);
+    let selected = u8::from(ctx.spec.includes(1)) | (u8::from(ctx.spec.includes(2)) << 1);
     let mut scanner = StreamScanner::new(ctx.spec, out_start, err_start);
+    let mut deferred = [0; 2];
     let mut first = true;
     loop {
         if (ctx.cancelled)() {
@@ -375,83 +358,97 @@ fn match_loop(
         watch.stdout_since = Some(tails.next[0]);
         watch.stderr_since = Some(tails.next[1]);
         watch.max_bytes = Some(scan_cap);
-        let body = logs::identity(&watch.generation, &watch.run_id)?;
-        let mut page = watch.execute(ctx.helper, Some(ctx.pool), body, None)?;
-
-        let out_bytes = decode_stream_bytes(&page["stdout"])?;
-        let err_bytes = decode_stream_bytes(&page["stderr"])?;
-        let out_from = tails.next[0];
-        let err_from = tails.next[1];
-
-        if let Some(hit) = scanner.push(1, out_from, &out_bytes) {
-            let take = hit
-                .next
-                .saturating_sub(out_from)
-                .min(out_bytes.len() as u64) as usize;
-            let accepted = &out_bytes[..take];
-            tails.push(0, accepted);
-            if let Some(sink) = stream.as_deref_mut() {
-                sink(1, accepted)?;
+        let mut hit = None;
+        let mut early = None;
+        let outcome = watch.scan(
+            ctx.helper,
+            ctx.pool,
+            selected,
+            &mut early,
+            |which, bytes| {
+                let index = usize::from(which - 1);
+                let from = tails.next[index];
+                let found = scanner.push_checked(which, from, bytes, ctx.cancelled)?;
+                let take = found.as_ref().map_or(bytes.len(), |m| {
+                    m.next.saturating_sub(from).min(bytes.len() as u64) as usize
+                });
+                let accepted = &bytes[..take];
+                if let Some(sink) = stream.as_deref_mut() {
+                    sink(which, accepted)?;
+                }
+                tails.push(index, accepted);
+                deferred[index] = scanner.pending(index);
+                hit = found;
+                Ok(hit.is_some())
+            },
+        );
+        let (mut page, failure) = match (outcome, early) {
+            (Ok(page), _) => (page, None),
+            (Err(e), Some(page)) => (page, Some(e)),
+            (Err(e), None) => return Err(e),
+        };
+        let mut pending = false;
+        let mut eof = [false; 2];
+        for (i, name) in ["stdout", "stderr"].into_iter().enumerate() {
+            let retained = page[name]["retained_bytes"]
+                .as_u64()
+                .ok_or_else(|| crate::helper::codec::protocol("missing retention"))?;
+            let observed = page[name]["observed_bytes"]
+                .as_u64()
+                .ok_or_else(|| crate::helper::codec::protocol("missing observation"))?;
+            page[name]["unavailable_after"] = json!(observed - retained);
+            if selected & (1 << i) != 0 {
+                pending |= tails.next[i] < retained;
+                eof[i] = trustworthy_eof(&page[name], tails.next[i]);
             }
-            tails.apply(&mut page);
-            page["match"] = hit.to_json(ctx.spec);
-            observe(ctx.host, &watch.run_id, &page);
-            return Ok((page, tails));
         }
-        tails.push(0, &out_bytes);
-        if let Some(sink) = stream.as_deref_mut()
-            && !out_bytes.is_empty()
-        {
-            sink(1, &out_bytes)?;
+        if hit.is_none() && failure.is_none() {
+            hit = scanner.finish_eof(eof[0], eof[1]);
+            deferred = [scanner.pending(0), scanner.pending(1)];
         }
-
-        if let Some(hit) = scanner.push(2, err_from, &err_bytes) {
-            let take = hit
-                .next
-                .saturating_sub(err_from)
-                .min(err_bytes.len() as u64) as usize;
-            let accepted = &err_bytes[..take];
-            tails.push(1, accepted);
-            if let Some(sink) = stream.as_deref_mut() {
-                sink(2, accepted)?;
-            }
-            tails.apply(&mut page);
-            page["match"] = hit.to_json(ctx.spec);
-            observe(ctx.host, &watch.run_id, &page);
-            return Ok((page, tails));
-        }
-        tails.push(1, &err_bytes);
-        if let Some(sink) = stream.as_deref_mut()
-            && !err_bytes.is_empty()
-        {
-            sink(2, &err_bytes)?;
-        }
-
-        let out_pending = page["stdout"]["retained_bytes"]
-            .as_u64()
-            .is_some_and(|kept| tails.next[0] < kept);
-        let err_pending = page["stderr"]["retained_bytes"]
-            .as_u64()
-            .is_some_and(|kept| tails.next[1] < kept);
         let terminal = matches!(page["run"]["status"].as_str(), Some("exited" | "lost"));
-        let out_eof = !out_pending && (terminal || page["stdout"]["open"] == false);
-        let err_eof = !err_pending && (terminal || page["stderr"]["open"] == false);
-
-        if let Some(hit) = scanner.finish_eof(out_eof, err_eof) {
-            tails.apply(&mut page);
-            page["match"] = hit.to_json(ctx.spec);
-            observe(ctx.host, &watch.run_id, &page);
-            return Ok((page, tails));
+        let mut visible = tails.clone();
+        for i in 0..2 {
+            // A matched frame was already trimmed to the exact match cursor.
+            let matched = hit
+                .as_ref()
+                .is_some_and(|m| m.stream == ["stdout", "stderr"][i]);
+            let withheld = if matched {
+                0
+            } else {
+                deferred[i].min(visible.bytes[i].len())
+            };
+            let len = visible.bytes[i].len() - withheld;
+            visible.next[i] -= withheld as u64;
+            visible.bytes[i].truncate(len);
+            visible.bytes[i].drain(..len.saturating_sub(user_cap));
         }
-
-        tails.apply(&mut page);
-        page["match"] = ctx.spec.unmatched_json();
-        observe(ctx.host, &watch.run_id, &page);
-        if terminal && !out_pending && !err_pending {
-            return Ok((page, tails));
+        visible.apply(&mut page);
+        page["match"] = hit
+            .as_ref()
+            .map_or_else(|| ctx.spec.unmatched_json(), |m| m.to_json(ctx.spec));
+        caller::observe_run(
+            ctx.host,
+            &watch.run_id,
+            ctx.spec.includes(1).then_some(visible.next[0]),
+            ctx.spec.includes(2).then_some(visible.next[1]),
+        );
+        if let Some(error) = failure {
+            *latest = Some(page);
+            return Err(error);
+        }
+        if hit.is_some() || (terminal && !pending) {
+            return Ok((page, visible));
         }
         *latest = Some(page);
     }
+}
+
+fn trustworthy_eof(stream: &Value, next: u64) -> bool {
+    stream["open"] == false
+        && stream["incomplete"] == false
+        && stream["retained_bytes"] == next
+        && stream["observed_bytes"] == next
 }
 
 fn decode_stream_bytes(stream: &Value) -> Result<Vec<u8>, Error> {
@@ -462,7 +459,7 @@ fn decode_stream_bytes(stream: &Value) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn interrupted(code: &'static str) -> Error {
+pub(super) fn interrupted(code: &'static str) -> Error {
     let message = if code == "REMOTE_COMMAND_TIMEOUT" {
         "local Run observation timed out"
     } else {
@@ -474,6 +471,7 @@ fn interrupted(code: &'static str) -> Error {
     ))
 }
 
+#[derive(Clone)]
 struct TailOutput {
     cap: usize,
     next: [u64; 2],
@@ -586,4 +584,47 @@ impl Output {
         }
         Ok(())
     }
+}
+
+#[test]
+fn eof_requires_closed_complete_retained_bytes() {
+    let mut stream = json!({"open":true,"observed_bytes":4,"retained_bytes":4,"incomplete":false});
+    assert!(!trustworthy_eof(&stream, 4));
+    stream["open"] = false.into();
+    assert!(!trustworthy_eof(&stream, 3));
+    assert!(trustworthy_eof(&stream, 4));
+    stream["incomplete"] = true.into();
+    assert!(!trustworthy_eof(&stream, 4));
+    stream["incomplete"] = false.into();
+    stream["observed_bytes"] = 5.into();
+    assert!(!trustworthy_eof(&stream, 4));
+}
+
+#[test]
+fn deadline_before_first_follow_does_not_consume_submission_output() -> Result<(), Error> {
+    let client = crate::transport::Client::new(Default::default());
+    let target = Target {
+        client: &client,
+        host: "gpu",
+        cancelled: &|| false,
+        boot_guard: None,
+        pool: None,
+    };
+    let pool = Pool::default();
+    let spec = MatchSpec::parse("READY", None, None)?;
+    let initial = json!({"run":{"status":"running"},"stdout":{"observed_bytes":5,"next":5,"content":"READY","open":true,"incomplete":false},"stderr":{"observed_bytes":0,"open":true,"incomplete":false}});
+    let deadline = StartWait {
+        generation: &"a".repeat(32),
+        run_id: &format!("1-{}", "a".repeat(64)),
+        wait_ms: 0,
+        spec: &spec,
+        ephemeral: false,
+        initial: &initial,
+    };
+    let page = wait_for_start_match(&target, &pool, deadline)?;
+    assert_eq!(page["stdout"]["observed_bytes"], 5);
+    assert_eq!(page["stdout"]["next"], 0);
+    assert_eq!(page["stdout"]["content"], "");
+    assert_eq!(page["match"]["matched"], false);
+    Ok(())
 }

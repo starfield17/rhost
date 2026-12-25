@@ -299,6 +299,18 @@ fn resolve_cursors(host: &str, op: &str, fields: &mut Fields) -> Result<(), Erro
             }
         }
     }
+    if op == "run.wait"
+        && fields.contains_key("until_match")
+        && let Some(raw) = get::<String>(fields, "match_stream")?
+    {
+        let selected = super::matcher::MatchStream::parse(&raw)?;
+        if !selected.includes(1) && !fields.contains_key("stdout_since") {
+            set(fields, "stdout_since", cursor.stdout_next)?;
+        }
+        if !selected.includes(2) && !fields.contains_key("stderr_since") {
+            set(fields, "stderr_since", cursor.stderr_next)?;
+        }
+    }
     for (key, offset) in [
         ("stdout_since", cursor.stdout_next),
         ("stderr_since", cursor.stderr_next),

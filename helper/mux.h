@@ -2,6 +2,7 @@
 #define RHOST_MUX_H
 #include "protocol.h"
 #define RH_FOLLOW 11u
+#define RH_SNAPSHOT 27u
 #define RH_DATA 12u
 #define RH_COMPLETION 13u
 #define RH_CANCEL 14u

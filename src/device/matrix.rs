@@ -68,6 +68,7 @@ pub(crate) fn anchored_start(
     raw: &str,
     cancelled: &dyn Fn() -> bool,
     guard: Option<&crate::domain::BootId>,
+    latest: &mut Option<Value>,
 ) -> Result<Value, Error> {
     host(target)?;
     let (raw, tree, subdir) = runs::anchor_params(raw)?;
@@ -94,14 +95,17 @@ pub(crate) fn anchored_start(
     policy.check_path(&cwd)?;
     check_directory(&remote, &cwd)?;
     launch["cwd"] = cwd.into();
-    runs::execute_params(
-        client,
-        target,
+    runs::execute_observed(
+        runs::Target {
+            client,
+            host: target,
+            cancelled,
+            boot_guard: guard,
+            pool: None,
+        },
         "run.start",
         &launch.to_string(),
-        cancelled,
-        guard,
-        None,
+        latest,
     )
 }
 

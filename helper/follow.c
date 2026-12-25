@@ -151,7 +151,7 @@ done:
     return result;
 }
 
-static int observe(uint32_t kind, rh_state *state, const char *key, int directory, uint32_t wait, uint64_t out, uint64_t err, size_t cap) {
+static int observe(uint32_t kind, rh_state *state, const char *key, int directory, uint32_t wait, uint64_t out, uint64_t err, size_t cap, unsigned selected) {
     uint64_t until = wait ? rh_millis() + wait + 1 : rh_millis();
     rh_status status;
     int fd = -1, completed = 0, result = 255;
@@ -163,12 +163,26 @@ static int observe(uint32_t kind, rh_state *state, const char *key, int director
         goto done;
     }
     for (; ; ) {
-        if (cap && status.state == 4 && !completed) {
+        /* A matching observer needs the authoritative snapshot before DATA.
+         * End this page as soon as selected bytes are available. */
+        if (selected) {
+            int stdout_ready = (selected & 1) && out < status.out_kept;
+            int stderr_ready = (selected & 2) && err < status.err_kept;
+            if (stdout_ready || stderr_ready) {
+                if (emit_status(RH_SNAPSHOT, state, key, &status))
+                    goto done;
+                if ((stdout_ready && data(directory, 1, &out, status.out_kept, &out_left)) ||
+                    (stderr_ready && data(directory, 2, &err, status.err_kept, &err_left)))
+                    goto unavailable;
+                break;
+            }
+        }
+        if (!selected && cap && status.state == 4 && !completed) {
             if (emit_status(RH_COMPLETION, state, key, &status))
                 goto done;
             completed = 1;
         }
-        if (cap && (data(directory, 1, &out, status.out_kept, &out_left) || data(directory, 2, &err, status.err_kept, &err_left)))
+        if (!selected && cap && (data(directory, 1, &out, status.out_kept, &out_left) || data(directory, 2, &err, status.err_kept, &err_left)))
             goto unavailable;
         if ((!cap && status.state >= 4) || (cap && ((!status.out_open && !status.err_open && status.state >= 4) || !out_left || !err_left)))
             break;
@@ -194,16 +208,18 @@ done:
 }
 
 int rh_watch(uint32_t kind, rh_state *state, const char *key, int directory, uint32_t wait) {
-    return observe(kind, state, key, directory, wait, 0, 0, 0);
+    return observe(kind, state, key, directory, wait, 0, 0, 0, 0);
 }
 
 int rh_follow(rh_reader *r) {
     char *generation = rh_read_text(r), *key = rh_read_text(r);
     uint64_t out = rh_read_long(r), err = rh_read_long(r), expiry;
     uint32_t wait = rh_read_int(r), cap = rh_read_int(r);
+    int matching = r->at < r->size;
+    unsigned selected = matching ? rh_read_byte(r) : 0;
     rh_state state;
     int directory = -1, result = 255;
-    if (!rh_done(r) || !rh_generation(generation) || !rh_key(key, &expiry) || wait > 300000 || cap > 1048576 || (!cap && (out || err))) {
+    if ((matching && (!selected || selected > 3 || !cap)) || !rh_done(r) || !rh_generation(generation) || !rh_key(key, &expiry) || wait > 300000 || cap > 1048576 || (!cap && (out || err))) {
         result = rh_refuse(RH_FOLLOW, "PROTOCOL_ERROR", "invalid FOLLOW request");
         goto done;
     }
@@ -226,7 +242,7 @@ int rh_follow(rh_reader *r) {
         goto state_done;
     }
     (void)flock(state.registry, LOCK_UN);
-    result = observe(RH_FOLLOW, &state, key, directory, wait, out, err, cap);
+    result = observe(RH_FOLLOW, &state, key, directory, wait, out, err, cap, selected);
 state_done:
     if (directory >= 0)
         close(directory);
