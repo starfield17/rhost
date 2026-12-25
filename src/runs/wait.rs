@@ -408,15 +408,13 @@ fn match_loop(
         }
         let terminal = matches!(page["run"]["status"].as_str(), Some("exited" | "lost"));
         let mut visible = tails.clone();
-        for i in 0..2 {
+        for (i, (&deferred_bytes, name)) in deferred.iter().zip(["stdout", "stderr"]).enumerate() {
             // A matched frame was already trimmed to the exact match cursor.
-            let matched = hit
-                .as_ref()
-                .is_some_and(|m| m.stream == ["stdout", "stderr"][i]);
+            let matched = hit.as_ref().is_some_and(|m| m.stream == name);
             let withheld = if matched {
                 0
             } else {
-                deferred[i].min(visible.bytes[i].len())
+                deferred_bytes.min(visible.bytes[i].len())
             };
             let len = visible.bytes[i].len() - withheld;
             visible.next[i] -= withheld as u64;

@@ -40,6 +40,8 @@ impl Fixture {
         let mut child = Command::new(env!("CARGO_BIN_EXE_rhost"))
             .args(["request", "--from", "-"])
             .env("HOME", &self.root)
+            .env("XDG_CONFIG_HOME", self.root.join(".config"))
+            .env_remove("RHOST_POLICY")
             .env("RHOST_REMOTE_STATE", self.root.join("state"))
             .env("RHOST_CACHE_DIR", self.root.join("transport"))
             .env(

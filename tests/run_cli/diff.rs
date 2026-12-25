@@ -6,6 +6,8 @@ fn cli_json(f: &Fixture, args: &[&str]) -> (bool, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_rhost"))
         .args(args)
         .env("HOME", &f.root)
+        .env("XDG_CONFIG_HOME", f.root.join(".config"))
+        .env_remove("RHOST_POLICY")
         .env("RHOST_REMOTE_STATE", f.root.join("state"))
         .env("RHOST_CACHE_DIR", f.root.join("transport"))
         .env(
