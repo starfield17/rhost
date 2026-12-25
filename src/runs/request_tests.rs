@@ -44,6 +44,8 @@ fn run_diff_request_validates_relpath_and_byte_budget() {
     assert_eq!(prepared.kind, 26);
     assert_eq!(prepared.diff_max_bytes, Some(4096));
     for bad in [
+        json!({"generation": g, "run_id": k, "path": null}),
+        json!({"generation": g, "run_id": k, "max_bytes": 3}),
         json!({"generation": g, "run_id": k, "path": ""}),
         json!({"generation": g, "run_id": k, "path": "/etc/passwd"}),
         json!({"generation": g, "run_id": k, "path": "../escape"}),

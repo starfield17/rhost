@@ -3,6 +3,8 @@
 #include "protocol.h"
 #include <stddef.h>
 #include <stdint.h>
+#define DIFF_MAX_FILE_BYTES (2u * 1024u * 1024u)
+#define DIFF_SAMPLE 8192u
 
 enum {
     D_OP_ADDED = 1,
@@ -25,13 +27,14 @@ typedef struct {
     uint64_t after_bytes;
     unsigned before_mode;
     unsigned after_mode;
-    int oversized;
+    int lower_regular;
 } rh_diff_entry;
 
 typedef struct {
     uint64_t offset;
     uint32_t cap;
     uint64_t total;
+    uint64_t remaining;
     rh_buf slice;
 } rh_diff_window;
 

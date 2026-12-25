@@ -185,6 +185,10 @@ int rh_overlay(int directory, const char *cwd) {
     struct stat root;
     if (fstat(lower, &root) < 0 || fchmodat(directory, "upper", root.st_mode & 0777, 0) < 0)
         return 0;
+    char identity[64];
+    int n = snprintf(identity, sizeof identity, "%ju:%ju", (uintmax_t)root.st_dev, (uintmax_t)root.st_ino);
+    if (n <= 0 || (size_t)n >= sizeof identity || !rh_atomic(directory, "lower.id", identity, (size_t)n))
+        return 0;
     int ok = mount("overlay", cwd, "overlay", MS_NOSUID | MS_NODEV, options) == 0;
     close(lower);
     if (ok)

@@ -24,6 +24,7 @@ static int known(const char *name, int kind) {
             "status",
             "control.sock",
             "baseline",
+            "lower.id",
             "lazy",
             "receipt",
             "seal",

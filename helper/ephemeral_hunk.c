@@ -11,7 +11,6 @@
 #ifdef __linux__
 #define DIFF_DIR (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
 #define DIFF_REG (O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-#define DIFF_MAX_FILE_BYTES (2u * 1024u * 1024u)
 #define DIFF_MAX_MYERS 512u
 #define DIFF_CONTEXT 3u
 
@@ -95,32 +94,26 @@ static int open_rel_regular(int root_fd, const char *rel) {
     return -1;
 }
 
-static int read_file_bounded(int root_fd, const char *rel, unsigned char **out, size_t *out_len,
+static int read_file_bounded(int root_fd, const char *rel, uint64_t expected, rh_diff_window *w,
+                             unsigned char **out, size_t *out_len,
                              int *oversized, int *binary) {
     *out = NULL;
     *out_len = 0;
-    *oversized = 0;
+    *oversized = expected > DIFF_MAX_FILE_BYTES;
+    size_t size = *oversized ? DIFF_SAMPLE : (size_t)expected;
+    if (size > w->remaining)
+        return 0;
+    w->remaining -= size;
     *binary = 0;
     int fd = open_rel_regular(root_fd, rel);
     if (fd < 0) {
         return 0;
     }
     struct stat st;
-    if (fstat(fd, &st) < 0 || st.st_size < 0) {
+    if (fstat(fd, &st) < 0 || st.st_size < 0 || (uint64_t)st.st_size != expected) {
         close(fd);
         return 0;
     }
-    if ((uint64_t)st.st_size > DIFF_MAX_FILE_BYTES) {
-        *oversized = 1;
-        unsigned char sample[8192];
-        ssize_t got = read(fd, sample, sizeof sample);
-        close(fd);
-        if (got > 0 && !rh_utf8(sample, (size_t)got, 0)) {
-            *binary = 1;
-        }
-        return 1;
-    }
-    size_t size = (size_t)st.st_size;
     unsigned char *buf = malloc(size ? size : 1);
     if (!buf) {
         close(fd);
@@ -137,7 +130,23 @@ static int read_file_bounded(int root_fd, const char *rel, unsigned char **out, 
         }
         used += (size_t)n;
     }
+    int complete = used == size && fstat(fd, &st) == 0 && (uint64_t)st.st_size == expected;
     close(fd);
+    if (!complete) {
+        free(buf);
+        return 0;
+    }
+    if (*oversized) {
+        /* A sample can end in the middle of a valid UTF-8 scalar. */
+        size_t start = used - 1;
+        while (used - start < 4 && (buf[start] & 0xc0) == 0x80)
+            start--;
+        unsigned lead = buf[start];
+        size_t width = lead >= 0xf0 && lead <= 0xf4 ? 4 :
+                       lead >= 0xe0 && lead < 0xf0 ? 3 : lead >= 0xc2 && lead < 0xe0 ? 2 : 1;
+        if (used - start < width)
+            used = start;
+    }
     if (!rh_utf8(buf, used, 0)) {
         *binary = 1;
     }
@@ -216,8 +225,6 @@ static int compute_ops(const diff_line *a, size_t na, const diff_line *b, size_t
     }
     size_t ma = na - pre - suf;
     size_t mb = nb - pre - suf;
-    const diff_line *am = a + pre;
-    const diff_line *bm = b + pre;
 
     unsigned char *mid = NULL;
     size_t nmid = 0;
@@ -229,6 +236,8 @@ static int compute_ops(const diff_line *a, size_t na, const diff_line *b, size_t
         }
         memset(mid, ma ? E_DEL : E_ADD, nmid);
     } else {
+        const diff_line *am = a + pre;
+        const diff_line *bm = b + pre;
         size_t max_d = ma + mb;
         if (max_d > DIFF_MAX_MYERS) {
             max_d = DIFF_MAX_MYERS;
@@ -517,17 +526,25 @@ int rh_diff_entry_hunks(rh_diff_window *w, rh_diff_entry *e, int lower_root, int
     size_t alen = 0, blen = 0;
     int a_over = 0, b_over = 0, a_bin = 0, b_bin = 0;
     int a_res = 1, b_res = 1;
-    if (e->op != D_OP_ADDED) {
-        a_res = read_file_bounded(lower_root, e->path, &abuf, &alen, &a_over, &a_bin);
+    if (e->lower_regular) {
+        a_res = read_file_bounded(lower_root, e->path, e->before_bytes, w, &abuf, &alen, &a_over, &a_bin);
     }
     if (e->op != D_OP_DELETED) {
-        b_res = read_file_bounded(upper_root, e->path, &bbuf, &blen, &b_over, &b_bin);
+        b_res = read_file_bounded(upper_root, e->path, e->after_bytes, w, &bbuf, &blen, &b_over, &b_bin);
     }
     if (a_res < 0 || b_res < 0) {
         free(abuf);
         free(bbuf);
         return 0;
     }
+    if (!a_res || !b_res) {
+        *incomplete = 1;
+        free(abuf);
+        free(bbuf);
+        return 1;
+    }
+    if (a_over || b_over)
+        *incomplete = 1;
     if (a_bin || b_bin) {
         e->flags |= D_FLAG_BINARY;
         if (e->op == D_OP_ADDED) {
@@ -535,15 +552,17 @@ int rh_diff_entry_hunks(rh_diff_window *w, rh_diff_entry *e, int lower_root, int
         } else if (e->op == D_OP_DELETED) {
             win_fmt(w, "Binary files a/%s and /dev/null differ\n", e->path, NULL);
         } else {
-            win_fmt(w, "Binary files a/%s and b/%s differ\n", e->path, e->path);
+            win_str(w, "Binary files a/");
+            win_str(w, e->path);
+            win_str(w, " and b/");
+            win_str(w, e->path);
+            win_str(w, " differ\n");
         }
         free(abuf);
         free(bbuf);
         return 1;
     }
     if (a_over || b_over) {
-        e->oversized = 1;
-        *incomplete = 1;
         win_fmt(w, "Diff omitted for %s (exceeds 2097152-byte file diff limit)\n", e->path, NULL);
         free(abuf);
         free(bbuf);

@@ -115,7 +115,7 @@ fn diff_page() -> u32 {
 struct Diff {
     generation: String,
     run_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::follow::specified")]
     path: Option<String>,
     #[serde(default)]
     offset_bytes: u64,
@@ -369,7 +369,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
             let p: Diff = parse(params)?;
             generation(&p.generation)?;
             key(&p.run_id)?;
-            if p.max_bytes == 0 || p.max_bytes > 1_048_576 {
+            if p.max_bytes < 4 || p.max_bytes > 1_048_576 {
                 return Err(invalid("invalid diff byte budget"));
             }
             let filter = match p.path.as_deref() {

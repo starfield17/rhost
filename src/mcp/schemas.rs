@@ -154,7 +154,7 @@ pub(super) fn run() -> Value {
             ("ephemeral", boolean()),
             ("egress_via_local", boolean()),
             ("egress_allow", s.clone()),
-            ("path", s),
+            ("path", json!({"$ref":"#/$defs/s","maxLength":4095})),
             ("offset_bytes", n0.clone()),
             ("containment", choice(&["pgid", "cgroup"])),
             ("network", choice(&["inherit", "none"])),
@@ -201,31 +201,82 @@ pub(super) fn run() -> Value {
         "c": {"oneOf":[{"$ref":"#/$defs/i"}, {"const":"last"}]},
         "p": {"type":"string","maxLength":4096,"pattern":"^[^\\u0000\\r\\n]+$"}
     });
-    schema["dependentRequired"] = json!({
-        "subdir": ["tree"],
-        "match_mode": ["until_match"],
-        "match_stream": ["until_match"],
-        "from_offset": ["until_match"]
-    });
-    schema["dependentSchemas"] = json!({
-        "until_match":{"properties":{"action":{"enum":["start","wait"]},"timeout_ms":{"minimum":1},"lazy":false,"egress_via_local":{"const":false}}},
-        "from_offset":{"properties":{"action":{"const":"wait"},"stdout_since":false,"stderr_since":false}},
-        "lazy":{"required":["wait_ms","program"],"properties":{"wait_ms":{"minimum":1},"tree":false,"cwd":false,"ephemeral":{"const":false},"egress_via_local":{"const":false},"containment":{"const":"pgid"}}}
-    });
-    schema["if"] = json!({"properties":{"action":{"const":"matrix"}}});
-    schema["then"] = json!({"required":["hosts","tree","program"],"properties":{"host":false,"if_boot_id":false,"lazy":false,"egress_via_local":false,"ephemeral":false,"timeout_ms":{"maximum":300000}}});
-    schema["else"] = json!({"required":["host"],"properties":{"hosts":false,"wait":false},
-        "if":{"properties":{"action":{"const":"start"}}},
-        "then":{"not":{"required":["cwd","tree"]},"dependentSchemas":{"until_match":{"required":["wait_ms"],"properties":{"wait_ms":{"minimum":1}}}}},
-        "else":{"properties":{"tree":false,"lazy":false,"egress_via_local":false,"ephemeral":false,"network":false,"memory_max_bytes":false,"cpu_max_percent":false,"pids_max":false}}});
-    schema["allOf"] = json!([
-        {"if":{"properties":{"action":{"enum":["autopsy","diff","apply","discard"]}}},"then":{"required":["run_id"]}},
-        {"if":{"required":["containment"],"properties":{"containment":{"const":"cgroup"}}},"else":{"properties":{"memory_max_bytes":false,"cpu_max_percent":false,"pids_max":false}}},
-        {"if":{"properties":{"action":{"const":"diff"}}},"else":{"properties":{"path":false,"offset_bytes":false}}},
-        {"if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},"then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},"else":{"properties":{"egress_allow":false}}},
-        {"if":{"required":["ephemeral"],"properties":{"ephemeral":{"const":true}}},"then":{"required":["cwd"]}}
-    ]);
-    schema
+    // Evaluate the shared fields once, then only the fields consumed by
+    // the chosen action. The outer unevaluatedProperties closes the union.
+    let fields = schema["properties"].take();
+    let select = |names: &str| -> Value {
+        names
+            .split_ascii_whitespace()
+            .map(|name| (name.to_owned(), fields[name].clone()))
+            .collect::<Map<_, _>>()
+            .into()
+    };
+    let branch = |action: &str, names: &str| {
+        let mut props = select(names);
+        props["action"] = json!({"const":action});
+        props
+    };
+    let mut matrix = branch("matrix", "hosts timeout_ms max_bytes wait");
+    matrix["timeout_ms"]["maximum"] = json!(300000);
+    let mut wait = branch(
+        "wait",
+        "timeout_ms from_offset until_match match_mode match_stream",
+    );
+    wait["max_bytes"] = json!({"$ref":"#/$defs/b"});
+    let mut watch = branch("watch", "wait_ms");
+    watch["max_bytes"] = json!({"$ref":"#/$defs/b"});
+    let start = branch(
+        "start",
+        "key expires_unix cwd stdin_base64 lazy ephemeral egress_via_local egress_allow wait_ms until_match match_mode match_stream",
+    );
+    schema["$defs"]["b"] = fields["max_bytes"].clone();
+    json!({
+        "type":"object","unevaluatedProperties":false,"$defs":schema["$defs"],
+        "required":["action"],"properties":select("action"),
+        "dependentRequired":{"match_mode":["until_match"],"match_stream":["until_match"]},
+        "if":{"properties":{"action":{"enum":["start","matrix"]}}},
+        "then":{
+            "properties":select("tree subdir program environment deadline_ms containment network idempotency_tag ttl_s"),
+            "required":["program"],"dependentRequired":{"subdir":["tree"]},
+            "if":{"required":["containment"],"properties":{"containment":{"const":"cgroup"}}},
+            "then":{"properties":select("memory_max_bytes cpu_max_percent pids_max")},
+            "oneOf":[
+                {"properties":matrix,"required":["hosts","tree"]},
+                {"properties":start,
+                "not":{"required":["cwd","tree"]},
+                "dependentSchemas":{
+                    "until_match":{"required":["wait_ms"],"properties":{"wait_ms":{"minimum":1},"lazy":false,"egress_via_local":{"const":false}}},
+                    "lazy":{"required":["wait_ms"],"properties":{"wait_ms":{"minimum":1},"tree":false,"cwd":false,"ephemeral":{"const":false},"egress_via_local":{"const":false},"containment":{"const":"pgid"}}}
+                },
+                "if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},
+                "then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},
+                "else":{"properties":{"egress_allow":false}},
+                "allOf":[{"if":{"required":["ephemeral"],"properties":{"ephemeral":{"const":true}}},"then":{"required":["cwd"]}}]}
+            ]
+        },
+        "else":{"oneOf":[
+            {"properties":branch("list","limit cursor")},
+            {"properties":select("run_id"),"required":["run_id"],"oneOf":[
+                {"properties":{"action":{"enum":["autopsy","apply","discard"]}}},
+                {"properties":branch("signal","signal"),"required":["signal"]},
+                {"properties":select("stdout_since stderr_since"),"oneOf":[
+                    {"properties":watch},
+                    {"properties":wait,"dependentSchemas":{
+                        "until_match":{"properties":{"timeout_ms":{"minimum":1}}},
+                        "from_offset":{"required":["until_match"],"properties":{"stdout_since":false,"stderr_since":false}}
+                    }}
+                ]},
+                {"properties":{"max_bytes":int(4,1048576)},"oneOf":[
+                    {"properties":branch("diff","path offset_bytes")},
+                    {"properties":select("stream since until"),"required":["stream"],"oneOf":[
+                        {"properties":branch("read","tail format"),"not":{"required":["since","tail"]}},
+                        {"properties":branch("search","pattern max_matches context_lines"),"required":["pattern"]}
+                    ]}
+                ]}
+            ]}
+        ]},
+        "allOf":[{"if":{"properties":{"action":{"const":"matrix"}}},"else":{"properties":select("host if_boot_id generation"),"required":["host"]}}]
+    })
 }
 pub(super) fn read() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
@@ -418,47 +469,14 @@ pub(super) fn term() -> Value {
 }
 pub(super) fn brief() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
-    let mut schema = object(
-        vec![
-            ("host", s.clone()),
-            (
-                "action",
-                choice(&[
-                    "brief",
-                    "hosts",
-                    "audit",
-                    "doctor",
-                    "connection_status",
-                    "observe",
-                    "wait",
-                ]),
-            ),
-            ("after_boot", s.clone()),
-            ("expect_host_key", s),
-            ("until", choice(&["ssh", "shell", "helper"])),
-            ("refresh", boolean()),
-            ("max_instructions_bytes", int(0, 32768)),
-            ("timeout_ms", int_min(0)),
-            ("limit", int_min(0)),
-            ("if_boot_id", boot()),
-        ],
-        &[],
-    );
-    schema["$defs"] = json!({"s": nonempty()});
-    schema["allOf"] = json!([
-        {"if":{"required":["action"],"properties":{"action":{"const":"wait"}}},
-            "then":{"required":["after_boot"],"properties":{"if_boot_id":false}},
-            "else":{"properties":{"after_boot":false,"expect_host_key":false,"until":false}}},
-        {"if":{"required":["action"],"properties":{"action":{"const":"audit"}}},
-            "else":{"properties":{"limit":false}}},
-        {"if":{"required":["action"],"properties":{"action":{"const":"hosts"}}},
-            "then":{"properties":{"host":false}}}
-    ]);
-    schema["if"] =
-        json!({"required":["action"],"properties":{"action":{"enum":["hosts","audit"]}}});
-    schema["then"] = json!({"properties":{"refresh":false,"max_instructions_bytes":false,"timeout_ms":false,"if_boot_id":false}});
-    schema["else"] = json!({"required":["host"]});
-    schema
+    json!({"type":"object","$defs":{"s":nonempty()},"unevaluatedProperties":false,"oneOf":[
+        {"required":["action"],"properties":{"action":{"const":"hosts"}}},
+        {"required":["action"],"properties":{"action":{"const":"audit"},"limit":int_min(0),"host":s}},
+        {"required":["host"],"properties":{"host":s,"timeout_ms":int_min(0)},"oneOf":[
+            {"properties":{"action":{"enum":["brief","doctor","connection_status","observe"]},"refresh":boolean(),"max_instructions_bytes":int(0,32768),"if_boot_id":boot()}},
+            {"properties":{"action":{"const":"wait"},"after_boot":s,"expect_host_key":s,"until":choice(&["ssh","shell","helper"]),"refresh":boolean(),"max_instructions_bytes":int(0,32768)},"required":["action","after_boot"]}
+        ]}
+    ]})
 }
 pub(super) fn transfer() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
@@ -502,26 +520,13 @@ pub(super) fn transfer() -> Value {
 }
 pub(super) fn tunnel() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
-    let mut schema = object(
-        vec![
-            ("action", choice(&["open", "list", "close"])),
-            ("host", s.clone()),
-            ("kind", choice(&["local", "reverse", "socks"])),
-            ("listen", s.clone()),
-            ("destination", s.clone()),
-            ("mode", choice(&["ssh", "helper"])),
-            ("allow_exposure", boolean()),
-            ("tunnel_id", s),
-            ("if_boot_id", boot()),
-        ],
-        &["action"],
-    );
-    schema["$defs"] = json!({"s": nonempty()});
-    schema["allOf"] = json!([
-        {"if":{"properties":{"action":{"const":"open"}}},"then":{"required":["host"]},"else":{"properties":{"host":false,"kind":false,"listen":false,"destination":false,"mode":false,"allow_exposure":false,"if_boot_id":false}}},
-        {"if":{"properties":{"action":{"const":"close"}}},"then":{"required":["tunnel_id"]},"else":{"properties":{"tunnel_id":false}}}
-    ]);
-    schema
+    json!({"type":"object","$defs":{"s":nonempty()},"required":["action"],
+    "unevaluatedProperties":false,"oneOf":[
+        {"properties":{"action":{"const":"list"}}},
+        {"properties":{"action":{"const":"close"},"tunnel_id":s},"required":["tunnel_id"]},
+        {"properties":{"action":{"const":"open"},"host":s,"kind":choice(&["local","reverse","socks"]),"listen":s,"destination":s,
+            "mode":choice(&["ssh","helper"]),"allow_exposure":boolean(),"if_boot_id":boot()},"required":["host"]}
+    ]})
 }
 pub(super) fn admin() -> Value {
     let k = json!({"$ref":"#/$defs/k"});

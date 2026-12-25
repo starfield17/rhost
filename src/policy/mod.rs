@@ -162,6 +162,20 @@ impl Rule {
         Ok(())
     }
 
+    pub(crate) fn check_subtree(&self, cwd: &str, filter: &str) -> Result<(), Error> {
+        let path = format!("{cwd}/{filter}");
+        self.check_path(&path)?;
+        let root = normalize(&path);
+        if self
+            .deny_paths
+            .iter()
+            .any(|deny| normalize(deny).starts_with(&root))
+        {
+            return Err(denied("remote subtree contains a denied path"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_command(&self, command: &str) -> Result<(), Error> {
         if self.deny_commands.iter().any(|pattern| {
             if pattern.contains('*') {

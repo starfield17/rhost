@@ -1488,7 +1488,7 @@
               },
               "max_bytes": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 4,
                 "maximum": 1048576
               }
             }

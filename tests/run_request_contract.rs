@@ -191,6 +191,8 @@ fn run_diff_request_bounds_and_path_filter_are_validated() {
     assert!(schema.is_valid(&minimal), "{minimal}");
     for (field, value) in [
         ("max_bytes", json!(0)),
+        ("max_bytes", json!(3)),
+        ("path", json!(null)),
         ("max_bytes", json!(1_048_577)),
         ("offset_bytes", json!(-1)),
         ("path", json!("")),

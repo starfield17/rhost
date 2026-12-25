@@ -276,6 +276,7 @@ static int submit(uint32_t kind, rh_reader *r) {
         }
         if (q.ephemeral && !rh_overlay(directory, q.cwd)) {
             (void)rh_overlay_clear(directory);
+            unlinkat(directory, "lower.id", 0);
             unlinkat(directory, "baseline", 0);
             close(directory);
             unlinkat(s.runs, staging, AT_REMOVEDIR);
@@ -500,7 +501,7 @@ int rh_runs(uint32_t kind, rh_reader *r) {
     if (!rh_done(r) || ((kind != 7 && kind != 8) && !rh_generation(generation)) ||
         (keyed && !rh_key(key, &expiry)) || wait > 300000 ||
         (kind == 10 && (which < 1 || which > 2 || selection > 3 || cap < 4)) ||
-        (kind == RH_DIFF && (!diff_path || !valid_relpath(diff_path))) || !cap || cap > 1048576 ||
+        (kind == RH_DIFF && (cap < 4 || !diff_path || !valid_relpath(diff_path))) || !cap || cap > 1048576 ||
         (kind == 5 && (signal_tag < 1 || signal_tag > 3))) {
         free(generation);
         free(key);

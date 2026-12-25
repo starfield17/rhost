@@ -143,12 +143,13 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
             let mut changes = Vec::with_capacity(count as usize);
             for _ in 0..count {
                 let path = r.text()?;
-                if path.is_empty()
-                    || path.starts_with('/')
-                    || path.len() > 4095
-                    || path
-                        .split('/')
-                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+                if path != "."
+                    && (path.is_empty()
+                        || path.starts_with('/')
+                        || path.len() > 4095
+                        || path
+                            .split('/')
+                            .any(|seg| seg.is_empty() || seg == "." || seg == ".."))
                 {
                     return Err(protocol("invalid diff change path"));
                 }
@@ -166,11 +167,22 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                     _ => return Err(protocol("invalid diff entry kind")),
                 };
                 let flags = r.byte()?;
+                if path == "."
+                    && (operation != "modified"
+                        || entry_kind != "directory"
+                        || !filter.is_empty()
+                        || flags != 0)
+                {
+                    return Err(protocol("invalid root change"));
+                }
                 if flags > 3 {
                     return Err(protocol("invalid diff entry flags"));
                 }
                 let before_bytes = r.long()?;
                 let after_bytes = r.long()?;
+                if path == "." && (before_bytes != 0 || after_bytes != 0) {
+                    return Err(protocol("invalid root size"));
+                }
                 if before_bytes > i64::MAX as u64 || after_bytes > i64::MAX as u64 {
                     return Err(protocol("diff byte count out of range"));
                 }

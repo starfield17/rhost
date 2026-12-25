@@ -4116,6 +4116,18 @@
                       "maxItems": 256,
                       "items": {
                         "type": "object",
+                        "if": { "properties": { "path": { "const": "." } } },
+                        "then": {
+                          "properties": {
+                            "operation": { "const": "modified" },
+                            "kind": { "const": "directory" },
+                            "binary": { "const": false },
+                            "whiteout": { "const": false },
+                            "before_bytes": { "const": 0 },
+                            "after_bytes": { "const": 0 },
+                            "byte_delta": { "const": 0 }
+                          }
+                        },
                         "additionalProperties": false,
                         "required": [
                           "path",

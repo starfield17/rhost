@@ -472,3 +472,129 @@ fn ephemeral_diff_refuses_non_ephemeral_and_finalized_runs() -> std::io::Result<
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retained_diff_checks_ownership_identity_policy_and_read_budgets() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let parent = f.root.join("projects");
+    let cwd = parent.join("work");
+    fs::create_dir_all(&cwd)?;
+    fs::set_permissions(&cwd, fs::Permissions::from_mode(0o700))?;
+    let mut start = launch(&f, &g, expiry, "true");
+    start["cwd"] = json!(cwd);
+    let key = start["key"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(f.request(&message("run.start", start))["ok"], true);
+    let _ = finished(&f, &g, &json!(key));
+    // Model retained overlay files even where the kernel refuses new mounts.
+    let dir = f.root.join("state/runs").join(&key);
+    let upper = dir.join("upper");
+    fs::create_dir(&upper)?;
+    fs::set_permissions(&upper, fs::Permissions::from_mode(0o750))?;
+    fs::write(dir.join("baseline"), [0; 32])?;
+    let info = cwd.metadata()?;
+    fs::write(
+        dir.join("lower.id"),
+        format!("{}:{}", info.dev(), info.ino()),
+    )?;
+    let inspect = |filter: &str| {
+        let mut q = json!({"generation":g,"run_id":key});
+        if !filter.is_empty() {
+            q["path"] = json!(filter);
+        }
+        f.request(&message("run.diff", q))
+    };
+    let root = inspect("");
+    assert_eq!(root["ok"], true, "{root}");
+    assert_eq!(root["data"]["changes"][0]["path"], ".");
+    assert_eq!(root["data"]["changes"][0]["kind"], "directory");
+    let refused = || {
+        let v = inspect("");
+        assert_eq!(v["error"]["code"], "STATE_UNAVAILABLE", "{v}");
+    };
+    fs::rename(&parent, f.root.join("original"))?;
+    symlink("original", &parent)?;
+    refused();
+    fs::remove_file(&parent)?;
+    fs::create_dir_all(&cwd)?;
+    refused();
+    fs::remove_dir(&cwd)?;
+    fs::remove_dir(&parent)?;
+    fs::rename(f.root.join("original"), &parent)?;
+    fs::write(dir.join("exchange"), "pending")?;
+    refused();
+    fs::remove_file(dir.join("exchange"))?;
+    let status = dir.join("status");
+    let saved = fs::read(&status)?;
+    let mut stale = vec![0u8; 49];
+    stale[..8].copy_from_slice(b"RHST0001");
+    stale[8] = 3;
+    stale[14] = 1;
+    fs::write(&status, &stale)?;
+    refused();
+    assert_eq!(fs::read(&status)?, stale);
+    fs::write(status, saved)?;
+    let lock = dir.join("owner.lock");
+    fs::rename(&lock, dir.join("saved-lock"))?;
+    assert!(Command::new("mkfifo").arg(&lock).status()?.success());
+    refused();
+    fs::remove_file(&lock)?;
+    fs::rename(dir.join("saved-lock"), lock)?;
+
+    fs::write(upper.join("public"), "🦀\n")?;
+    fs::create_dir(upper.join("private"))?;
+    fs::write(upper.join("private/secret"), "redacted")?;
+    let policy = f.root.join(".config/rhost");
+    fs::create_dir_all(&policy)?;
+    fs::write(
+        policy.join("policy.toml"),
+        format!(
+            "[defaults]\nallow_paths=['{}']\n[hosts.gpu]\ndeny_paths=['{}/private/./secret']\n",
+            cwd.display(),
+            cwd.display()
+        ),
+    )?;
+    for path in ["", "private/", "private/secret"] {
+        let v = inspect(path);
+        assert_eq!(v["error"]["code"], "POLICY_DENIED", "{v}");
+        assert!(v["data"].is_null());
+    }
+    fs::remove_file(policy.join("policy.toml"))?;
+    let mut large = vec![b'x'; 8191];
+    large.extend("🦀".as_bytes());
+    large.resize(2 * 1024 * 1024 + 1, b'x');
+    fs::write(upper.join("large"), &large)?;
+    let text = inspect("large");
+    assert_eq!(text["data"]["incomplete"], true, "{text}");
+    assert_eq!(text["data"]["changes"][0]["binary"], false);
+    large[0] = 0;
+    fs::write(upper.join("large"), &large)?;
+    let binary = inspect("large");
+    assert_eq!(binary["data"]["incomplete"], true);
+    assert_eq!(binary["data"]["changes"][0]["binary"], true);
+    fs::write(cwd.join("large"), &large)?;
+    assert_eq!(inspect("large")["data"]["incomplete"], true);
+    let public = inspect("public");
+    assert_eq!(public["data"]["incomplete"], false, "{public}");
+    let diff = public["data"]["diff"].as_str().unwrap_or_default();
+    let cursor = diff.find('🦀').unwrap_or_else(|| panic!("{public}"));
+    let page = f.request(&message(
+        "run.diff",
+        json!({"generation":g,"run_id":key,"path":"public","offset_bytes":cursor,"max_bytes":4}),
+    ));
+    assert_eq!(page["data"]["diff"], "🦀", "{page}");
+    let long = ("segment".repeat(30) + "/").repeat(11) + "binary";
+    for (base, content) in [(&cwd, b"old".as_slice()), (&upper, b"\0".as_slice())] {
+        let path = base.join(&long);
+        fs::create_dir_all(path.parent().unwrap_or(base))?;
+        fs::write(path, content)?;
+    }
+    assert_eq!(
+        inspect(&long)["data"]["diff"],
+        format!("Binary files a/{long} and b/{long} differ\n")
+    );
+    Ok(())
+}

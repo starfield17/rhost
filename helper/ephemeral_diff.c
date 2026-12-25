@@ -25,6 +25,7 @@ typedef struct {
     size_t count;
     size_t cap;
     unsigned visited;
+    uint64_t remaining;
     int incomplete;
     int failed;
     const char *filter;
@@ -96,7 +97,7 @@ static void list_add(diff_list *list, const char *rel, unsigned op, unsigned kin
     e->after_bytes = after_bytes;
     e->before_mode = before_mode;
     e->after_mode = after_mode;
-    e->oversized = 0;
+    e->lower_regular = op != D_OP_ADDED;
 }
 
 static int by_entry_path(const void *a, const void *b) {
@@ -293,6 +294,11 @@ static void walk_opaque_missing(diff_list *list, int upper_fd, int lower_fd, con
         if (!strcmp(name, ".") || !strcmp(name, "..")) {
             continue;
         }
+        if (list->visited >= DIFF_MAX_ENTRIES) {
+            list->incomplete = 1;
+            break;
+        }
+        list->visited++;
         struct stat ust;
         if (fstatat(upper_fd, name, &ust, AT_SYMLINK_NOFOLLOW) == 0) {
             continue;
@@ -301,11 +307,6 @@ static void walk_opaque_missing(diff_list *list, int upper_fd, int lower_fd, con
             list->incomplete = 1;
             continue;
         }
-        if (list->visited >= DIFF_MAX_ENTRIES) {
-            list->incomplete = 1;
-            break;
-        }
-        list->visited++;
         char rel[4096];
         if (snprintf(rel, sizeof rel, "%s%s%s", prefix, *prefix ? "/" : "", name) >=
                 (int)sizeof rel ||
@@ -380,6 +381,8 @@ static void walk_overlay(diff_list *list, int upper_fd, int lower_fd, const char
             list->incomplete = 1;
             continue;
         }
+        if (!dir_could_match(rel, list->filter))
+            continue;
         struct stat ust, lst;
         if (fstatat(upper_fd, name, &ust, AT_SYMLINK_NOFOLLOW) < 0) {
             list->incomplete = 1;
@@ -467,12 +470,19 @@ static void walk_overlay(diff_list *list, int upper_fd, int lower_fd, const char
                          (unsigned)(ust.st_mode & 0777));
             } else if (S_ISREG(lst.st_mode)) {
                 uint64_t lbytes = lst.st_size >= 0 ? (uint64_t)lst.st_size : 0;
+                if (!path_matches(rel, list->filter))
+                    continue;
                 int same = 0;
                 if (lbytes == ubytes && (ust.st_mode & 0777) == (lst.st_mode & 0777)) {
+                    if (ubytes > DIFF_MAX_FILE_BYTES || ubytes > list->remaining / 2) {
+                        list->incomplete = 1;
+                        continue;
+                    }
+                    list->remaining -= 2 * ubytes;
                     same = files_equal(lower_fd, upper_fd, name, ubytes);
                     if (same < 0) {
                         list->incomplete = 1;
-                        same = 0;
+                        continue;
                     }
                 }
                 if (!same) {
@@ -480,8 +490,11 @@ static void walk_overlay(diff_list *list, int upper_fd, int lower_fd, const char
                              (unsigned)(lst.st_mode & 0777), (unsigned)(ust.st_mode & 0777));
                 }
             } else {
+                size_t before = list->count;
                 list_add(list, rel, D_OP_MODIFIED, D_KIND_REGULAR, 0, 0, ubytes,
                          (unsigned)(lst.st_mode & 0777), (unsigned)(ust.st_mode & 0777));
+                if (list->count > before)
+                    list->items[before].lower_regular = 0;
                 if (S_ISDIR(lst.st_mode) && dir_could_match(rel, list->filter)) {
                     int lchild = openat(lower_fd, name, DIFF_DIR);
                     if (lchild >= 0) {
@@ -519,6 +532,42 @@ static void walk_overlay(diff_list *list, int upper_fd, int lower_fd, const char
     closedir(dir);
 }
 
+/* Anchor every component of the canonical registration path. */
+static int open_lower(int directory, char *cwd) {
+    int fd = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    char *part = cwd + 1;
+    while (fd >= 0) {
+        char *slash = strchr(part, '/');
+        if (slash)
+            *slash = 0;
+        int next = -1;
+        if (*part && strcmp(part, ".") && strcmp(part, ".."))
+            next = openat(fd, part, slash ? O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC : DIFF_DIR);
+        close(fd);
+        fd = next;
+        if (!slash)
+            break;
+        part = slash + 1;
+    }
+    if (fd < 0)
+        return -1;
+    struct stat st;
+    char identity[64];
+    unsigned char *saved = NULL;
+    size_t len = 0;
+    int n = fstat(fd, &st) < 0 ? -1 : snprintf(identity, sizeof identity, "%ju:%ju",
+                                               (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
+    int ok = n > 0 && (size_t)n < sizeof identity &&
+             rh_file(directory, "lower.id", &saved, &len, sizeof identity) &&
+             len == (size_t)n && !memcmp(saved, identity, len);
+    free(saved);
+    if (!ok) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 static const char *decision_message(int dir) {
     unsigned char *dec = NULL;
     size_t n = 0;
@@ -539,15 +588,13 @@ int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *fi
     if (faccessat(dir, "baseline", F_OK, 0) != 0) {
         return rh_refuse(kind, "UNSUPPORTED", "Run is not an ephemeral overlay Run");
     }
-    if (faccessat(dir, "decision", F_OK, 0) == 0) {
-        return rh_refuse(kind, "STATE_UNAVAILABLE", decision_message(dir));
-    }
     rh_status status;
-    if (!rh_current_status(dir, &status)) {
-        return rh_refuse(kind, "STATE_UNAVAILABLE", "cannot establish ephemeral Run status");
-    }
-    int lock = openat(dir, "owner.lock", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (lock < 0) {
+    struct stat info;
+    int lock = openat(dir, "owner.lock", DIFF_REG);
+    if (lock < 0 || fstat(lock, &info) < 0 || !S_ISREG(info.st_mode) ||
+        info.st_uid != geteuid() || info.st_nlink != 1 || (info.st_mode & 0077)) {
+        if (lock >= 0)
+            close(lock);
         return rh_refuse(kind, "STATE_UNAVAILABLE", "ephemeral Run lock is unavailable");
     }
     if (flock(lock, LOCK_SH | LOCK_NB) < 0) {
@@ -556,10 +603,14 @@ int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *fi
         return rh_refuse(kind, "STATE_UNAVAILABLE",
                          busy ? "ephemeral Run is still running" : "cannot lock ephemeral Run");
     }
-    if (faccessat(dir, "decision", F_OK, 0) == 0) {
+    if (fstatat(dir, "decision", &info, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
         const char *msg = decision_message(dir);
         close(lock);
         return rh_refuse(kind, "STATE_UNAVAILABLE", msg);
+    }
+    if (fstatat(dir, "exchange", &info, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+        close(lock);
+        return rh_refuse(kind, "STATE_UNAVAILABLE", "ephemeral exchange is unresolved");
     }
     if (!rh_status_read(dir, &status) || status.state != 4) {
         close(lock);
@@ -575,7 +626,7 @@ int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *fi
         return rh_refuse(kind, "STATE_UNAVAILABLE",
                          "ephemeral Run working directory is unavailable");
     }
-    int lower_root = open((const char *)cwd_raw, DIFF_DIR);
+    int lower_root = open_lower(dir, (char *)cwd_raw);
     free(cwd_raw);
     int upper_root = openat(dir, "upper", DIFF_DIR);
     if (lower_root < 0 || upper_root < 0) {
@@ -591,6 +642,13 @@ int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *fi
 
     diff_list list = {0};
     list.filter = filter_path;
+    list.remaining = 64u * 1024u * 1024u;
+    struct stat lower, upper;
+    if (fstat(lower_root, &lower) < 0 || fstat(upper_root, &upper) < 0)
+        list.failed = 1;
+    else if ((upper.st_mode & 0777) != (lower.st_mode & 0777))
+        list_add(&list, ".", D_OP_MODIFIED, D_KIND_DIRECTORY, 0, 0, 0,
+                 lower.st_mode & 0777, upper.st_mode & 0777);
     walk_overlay(&list, upper_root, lower_root, "", 0, 0);
     if (list.failed) {
         list_free(&list);
@@ -604,6 +662,7 @@ int rh_diff(uint32_t kind, rh_state *s, const char *key, int dir, const char *fi
     }
 
     rh_diff_window win = {0};
+    win.remaining = list.remaining;
     win.offset = offset;
     win.cap = max_bytes;
     int incomplete = list.incomplete;

@@ -218,7 +218,7 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
             let mut reader = crate::helper::Reader::new(&bytes);
             let path = reader.text()?;
             reader.done()?;
-            policy.check_path(&path)?;
+            policy.check_subtree(&path, &binding.text()?)?;
         }
     }
     // Keep the RH01 default start path and its historical key fingerprint.
