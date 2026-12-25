@@ -162,16 +162,32 @@ impl Rule {
         Ok(())
     }
 
-    pub(crate) fn check_subtree(&self, cwd: &str, filter: &str) -> Result<(), Error> {
-        let path = format!("{cwd}/{filter}");
-        self.check_path(&path)?;
-        let root = normalize(&path);
-        if self
-            .deny_paths
-            .iter()
-            .any(|deny| normalize(deny).starts_with(&root))
-        {
-            return Err(denied("remote subtree contains a denied path"));
+    pub(crate) fn check_subtree(
+        &self,
+        cwd: &str,
+        lexical: &str,
+        home: &str,
+        filter: &str,
+    ) -> Result<(), Error> {
+        // A lexical alias (including a symlink) cannot silently change policy roots.
+        let mut root = normalize(cwd);
+        if !cwd.starts_with('/') || lexical.is_empty() || diff_path(lexical, home)? != root {
+            return Err(denied("cannot reconcile Run working directories"));
+        }
+        root.extend(filter.split('/').filter(|part| !part.is_empty()));
+        for deny in &self.deny_paths {
+            let prefix = diff_path(deny, home)?;
+            if root.starts_with(&prefix) || prefix.starts_with(&root) {
+                return Err(denied("remote subtree intersects a denied path"));
+            }
+        }
+        if let Some(rules) = &self.allow_paths {
+            for allow in rules {
+                if root.starts_with(&diff_path(allow, home)?) {
+                    return Ok(());
+                }
+            }
+            return Err(denied("remote subtree outside allowed paths"));
         }
         Ok(())
     }
@@ -187,6 +203,19 @@ impl Rule {
             return Err(denied("command blocked by local policy"));
         }
         Ok(())
+    }
+}
+
+fn diff_path<'a>(path: &'a str, home: &'a str) -> Result<Vec<&'a str>, Error> {
+    let parts = normalize(path);
+    match parts.as_slice() {
+        ["/", ..] => Ok(parts),
+        ["~", rest @ ..] if home.starts_with('/') && !rest.starts_with(&[".."]) => {
+            let mut absolute = normalize(home);
+            absolute.extend_from_slice(rest);
+            Ok(absolute)
+        }
+        _ => Err(denied("cannot resolve remote path for diff policy")),
     }
 }
 

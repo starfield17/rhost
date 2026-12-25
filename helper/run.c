@@ -150,6 +150,18 @@ static int observation(uint32_t kind, rh_state *s, const char *key, int director
     return code;
 }
 
+static int save_cwd(int directory, const rh_start *q) {
+    if (q->lazy)
+        return rh_atomic(directory, "lazy", "", 0);
+    /* Bind ~ to the launch environment, never the inspecting client's HOME. */
+    const char *home = getenv("HOME");
+    char *resolved = home && *home == '/' ? realpath(home, NULL) : NULL;
+    int ok = rh_atomic(directory, "cwd", q->cwd, strlen(q->cwd)) &&
+             (!resolved || rh_atomic(directory, "home", resolved, strlen(resolved)));
+    free(resolved);
+    return ok;
+}
+
 static int submit(uint32_t kind, rh_reader *r) {
     rh_start q;
     if (!rh_parse_start(r, &q) || q.lazy != (kind == RH_LAZY)) {
@@ -287,7 +299,12 @@ static int submit(uint32_t kind, rh_reader *r) {
         rh_status initial = {0};
         initial.state = 1;
         initial.cgroup = q.cgroup;
-        if (lock < 0 || flock(lock, LOCK_EX) < 0 || !rh_atomic(directory, "request", r->data, r->size) || (q.lazy ? !rh_atomic(directory, "lazy", "", 0) : !rh_atomic(directory, "cwd", q.cwd, strlen(q.cwd))) || !rh_atomic(directory, "fingerprint", hash, 32) || !rh_atomic(directory, "stdin", q.input, q.input_size) || !rh_status_write(directory, &initial) || renameat(s.runs, staging, s.runs, q.key) < 0 || fsync(s.runs) < 0) {
+        if (lock < 0 || flock(lock, LOCK_EX) < 0 ||
+            !rh_atomic(directory, "request", r->data, r->size) || !save_cwd(directory, &q) ||
+            !rh_atomic(directory, "fingerprint", hash, 32) ||
+            !rh_atomic(directory, "stdin", q.input, q.input_size) ||
+            !rh_status_write(directory, &initial) || renameat(s.runs, staging, s.runs, q.key) < 0 ||
+            fsync(s.runs) < 0) {
             if (lock >= 0)
                 close(lock);
             close(directory);
@@ -379,7 +396,35 @@ refused:
     return rh_refuse(kind, error, message);
 }
 
-static int run_cwd(uint32_t kind, int directory) {
+/* Only the diff policy lookup needs the original cwd from the immutable start prefix. */
+static int policy_paths(rh_buf *b, int directory, const char *generation, const char *key) {
+    unsigned char *request = NULL, *home = NULL;
+    size_t size;
+    if (!rh_file(directory, "request", &request, &size, RH_LIMIT))
+        return 0;
+    rh_reader r = {request, size, 0, 0};
+    char *g = rh_read_text(&r), *id = rh_read_text(&r);
+    (void)rh_read_long(&r);
+    char *cwd = rh_read_text(&r);
+    int ok = g && !strcmp(g, generation) && id && !strcmp(id, key) && cwd && *cwd;
+    if (ok) {
+        rh_text(b, cwd);
+        /* Older records have no launch home. The client must refuse unresolved rules. */
+        if (rh_file(directory, "home", &home, &size, 1048576))
+            rh_bytes(b, home, size);
+        else
+            rh_text(b, "");
+    }
+    free(home);
+    free(cwd);
+    free(id);
+    free(g);
+    free(request);
+    return ok && !b->failed;
+}
+
+static int run_cwd(uint32_t kind, int directory, const char *generation, const char *key,
+                   int policy) {
     if (!faccessat(directory, "lazy", F_OK, 0))
         return rh_refuse(kind, "UNSUPPORTED", "temporary workspace has no durable cwd");
     unsigned char *path = NULL;
@@ -392,6 +437,10 @@ static int run_cwd(uint32_t kind, int directory) {
     rh_byte(&b, 0);
     rh_bytes(&b, path, size);
     free(path);
+    if (policy && !policy_paths(&b, directory, generation, key)) {
+        free(b.data);
+        return rh_refuse(kind, "STATE_UNAVAILABLE", "Run has no authoritative launch paths");
+    }
     int result = rh_emit(kind, &b);
     free(b.data);
     return result;
@@ -475,6 +524,9 @@ int rh_runs(uint32_t kind, rh_reader *r) {
                 kind == RH_DIFF;
     if (keyed)
         key = rh_read_text(r);
+    int policy = kind == 19 && r->at < r->size;
+    if (policy && rh_read_byte(r) != 1)
+        r->failed = 1;
     if (kind == 3) {
         wait = rh_read_int(r);
         out = rh_read_long(r);
@@ -565,7 +617,7 @@ int rh_runs(uint32_t kind, rh_reader *r) {
         else if (kind == 20)
             result = rh_autopsy(kind, &s, key, directory);
         else if (kind == 19)
-            result = run_cwd(kind, directory);
+            result = run_cwd(kind, directory, generation, key, policy);
         else if (kind == 9)
             result = rh_watch(kind, &s, key, directory, wait);
         else

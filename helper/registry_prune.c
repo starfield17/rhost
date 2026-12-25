@@ -14,23 +14,10 @@ static int known(const char *name, int kind) {
     if (!strcmp(name, "owner.lock"))
         return 1;
     if (kind == 0) {
-        const char *names[] = {
-            "request",
-            "fingerprint",
-            "cwd",
-            "stdin",
-            "stdout",
-            "stderr",
-            "status",
-            "control.sock",
-            "baseline",
-            "lower.id",
-            "lazy",
-            "receipt",
-            "seal",
-            "decision",
-            "exchange"
-        };
+        const char *names[] = {"request",      "fingerprint", "cwd",      "home",
+                               "stdin",        "stdout",      "stderr",   "status",
+                               "control.sock", "baseline",    "lower.id", "lazy",
+                               "receipt",      "seal",        "decision", "exchange"};
         for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
             if (!strcmp(name, names[i]))
                 return 1;

@@ -236,11 +236,14 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
             let mut cwd_req = crate::helper::Writer::default();
             cwd_req.text(generation)?;
             cwd_req.text(key)?;
+            cwd_req.byte(1); // Include lexical cwd and launch-time remote home.
             let bytes = helper.call(19, cwd_req, 0)?;
             let mut reader = crate::helper::Reader::new(&bytes);
             let path = reader.text()?;
+            let lexical = reader.text()?;
+            let home = reader.text()?;
             reader.done()?;
-            policy.check_subtree(&path, &binding.text()?)?;
+            policy.check_subtree(&path, &lexical, &home, &binding.text()?)?;
         }
     }
     // Keep the RH01 default start path and its historical key fingerprint.

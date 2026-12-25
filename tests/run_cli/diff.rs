@@ -608,3 +608,78 @@ fn retained_diff_checks_ownership_identity_policy_and_read_budgets() -> std::io:
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn diff_reconciles_home_and_absolute_rules_before_reading_hunks() -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let cwd = f.root.join("work");
+    fs::create_dir(&cwd)?;
+    let lower = cwd.metadata()?;
+    let config = f.root.join(".config/rhost");
+    fs::create_dir_all(&config)?;
+    let policy = config.join("policy.toml");
+    for (n, path) in [json!("~/work"), json!(cwd)].into_iter().enumerate() {
+        let key = format!("{expiry}-{n:064x}");
+        let mut start = launch(&f, &g, expiry, "true");
+        start["key"] = json!(key);
+        start["cwd"] = path;
+        let started = f.request(&message("run.start", start));
+        assert_eq!(started["ok"], true, "{started}");
+        let _ = finished(&f, &g, &json!(key));
+
+        // Retain a synthetic overlay even on hosts without unprivileged mounts.
+        let dir = f.root.join("state/runs").join(&key);
+        let upper = dir.join("upper");
+        fs::create_dir_all(upper.join("private"))?;
+        fs::write(upper.join("private/secret"), "hidden\n")?;
+        fs::write(upper.join("public"), "visible\n")?;
+        fs::write(dir.join("baseline"), [0; 32])?;
+        fs::write(
+            dir.join("lower.id"),
+            format!("{}:{}", lower.dev(), lower.ino()),
+        )?;
+        let inspect = |filter: &str| {
+            let mut q = json!({"generation":g,"run_id":key});
+            if !filter.is_empty() {
+                q["path"] = json!(filter);
+            }
+            f.request(&message("run.diff", q))
+        };
+        assert!(
+            inspect("")["data"]["diff"]
+                .as_str()
+                .is_some_and(|s| s.contains("hidden"))
+        );
+        fs::write(&policy, "[defaults]\ndeny_paths=['~/work/private']\n")?;
+        for filter in ["", "private", "private/secret"] {
+            let result = inspect(filter);
+            assert_eq!(result["error"]["code"], "POLICY_DENIED", "{result}");
+            assert!(result["data"].is_null());
+        }
+        fs::write(
+            &policy,
+            format!(
+                "[defaults]\nallow_paths=['~/work']\ndeny_paths=['{}/private']\n",
+                cwd.display()
+            ),
+        )?;
+        assert_eq!(inspect("private/secret")["error"]["code"], "POLICY_DENIED");
+        let public = inspect("public");
+        assert_eq!(public["ok"], true, "{public}");
+        assert!(
+            public["data"]["diff"]
+                .as_str()
+                .is_some_and(|s| s.contains("visible"))
+        );
+        fs::remove_file(dir.join("home"))?;
+        fs::write(&policy, "[defaults]\ndeny_paths=['~/work/private']\n")?;
+        assert_eq!(inspect("")["error"]["code"], "POLICY_DENIED");
+        fs::remove_file(&policy)?;
+    }
+    Ok(())
+}
