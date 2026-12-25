@@ -21,7 +21,7 @@ fn cli_json(f: &Fixture, args: &[&str]) -> (bool, Value) {
     assert!(output.stderr.is_empty(), "stderr: {output:?}");
     let value: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("json: {e}: {output:?}"));
-    let schema: Value = serde_json::from_str(include_str!("../../schemas/result-v9.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../../schemas/result-v10.schema.json"))
         .unwrap_or_else(|e| panic!("schema: {e}"));
     let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("validator: {e}"));
     assert!(validator.is_valid(&value), "schema rejected {value}");

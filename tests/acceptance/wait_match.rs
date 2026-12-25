@@ -562,7 +562,7 @@ fn invalid_pattern_and_non_waited_until_match_refuse_before_ssh() -> Result<(), 
     // Structured JSON request refusal for invalid regex and non-waited start.
     for req in [
         json!({
-            "schema_version": 9,
+            "schema_version": 10,
             "operation": "run.wait",
             "host": "gpu",
             "params": {
@@ -573,7 +573,7 @@ fn invalid_pattern_and_non_waited_until_match_refuse_before_ssh() -> Result<(), 
             }
         }),
         json!({
-            "schema_version": 9,
+            "schema_version": 10,
             "operation": "run.start",
             "host": "gpu",
             "params": {

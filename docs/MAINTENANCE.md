@@ -1,6 +1,6 @@
 # Maintenance policy
 
-The development tree uses one schema-v9 envelope for all public JSON operations. Changes are conservative by default:
+The development tree uses one schema-v10 envelope for all public JSON operations. Changes are conservative by default:
 the contract and existing gates define the product, and implementation work does
 not grant permission to reinterpret them.
 
@@ -13,14 +13,24 @@ A producer may keep its current schema version only when every DTO shape it can
 emit is accepted by the published compatibility validator for that generation.
 
 Keep only the latest active generation in the repository. Today that means
-[request v9](../schemas/request-v9.schema.json) and
-[result v9](../schemas/result-v9.schema.json). On a generation bump, replace
+[request v10](../schemas/request-v10.schema.json) and
+[result v10](../schemas/result-v10.schema.json). On a generation bump, replace
 both files and migrate the fixtures and contract tests together. Retrieve older
 validators and fixtures from Git history or release tags. When reviewing a
 same-generation change, use the published tag for the compatibility comparison.
 All DTO cases and result fixtures must pass the active validator. Every request
 operation must have a corresponding result operation, and every result operation
-must have a DTO case or fixture. Schema 9 adds cross-boot observation and waiting, guarded terminal interaction, Run autopsy, terminal resource evidence, waited local egress and ephemeral Run receipts with apply and discard.
+must have a DTO case or fixture.
+
+Schema 10 adds bounded, paginated ephemeral overlay inspection through
+`run.diff` and streaming log condition wakeups through `data.match` on
+`run.start` and `run.wait`. Linux Runs can request network isolation with
+`network: "none"` and cgroup v2 limits with `memory_max_bytes`,
+`cpu_max_percent` and `pids_max`. Terminal resource evidence now includes
+OOM attribution, memory event counts and CPU throttling counters.
+The previous published validator rejects the new operation and the added
+fields in closed result objects. Clients must send `schema_version: 10`
+and validate responses with the matching result schema.
 Wire schema retention does not change durable Run or changeset compatibility.
 
 The active schema may still be clarified or widened when that condition holds;

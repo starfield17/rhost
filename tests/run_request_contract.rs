@@ -2,14 +2,14 @@
 use serde_json::{Value, json};
 
 fn validator() -> jsonschema::Validator {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v9.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../schemas/request-v10.schema.json"))
         .unwrap_or_else(|error| panic!("schema JSON: {error}"));
     jsonschema::validator_for(&schema).unwrap_or_else(|error| panic!("schema: {error}"))
 }
 
 fn start() -> Value {
     json!({
-        "schema_version": 9, "operation": "run.start", "host": "gpu",
+        "schema_version": 10, "operation": "run.start", "host": "gpu",
         "params": {
             "generation": "a".repeat(32),
             "key": format!("2000000000-{}", "b".repeat(64)),
@@ -87,6 +87,8 @@ fn invalid_or_ambiguous_requests_are_refused_by_the_contract() {
     unknown["operation"] = json!("run.restart");
     assert!(!schema.is_valid(&unknown));
     let mut old = start();
+    old["schema_version"] = json!(9);
+    assert!(!schema.is_valid(&old));
     old["schema_version"] = json!(2);
     assert!(!schema.is_valid(&old));
 }
@@ -113,7 +115,7 @@ fn control_and_observation_requests_do_not_accept_launch_payloads() {
             params["signal"] = json!("TERM");
         }
         let mut request =
-            json!({"schema_version": 9, "operation": operation, "host": "gpu", "params": params});
+            json!({"schema_version": 10, "operation": operation, "host": "gpu", "params": params});
         assert!(schema.is_valid(&request), "{request}");
         request["params"]["program"] = json!({"argv": ["echo"]});
         assert!(!schema.is_valid(&request));
@@ -146,7 +148,7 @@ fn scoped_start_options_require_their_context() {
 #[test]
 fn lazy_requires_an_exclusive_waited_start() {
     let schema = validator();
-    let mut request = json!({"schema_version":9,"operation":"run.start","host":"gpu","params":{"program":{"argv":["true"]},"lazy":"project","wait_ms":1000}});
+    let mut request = json!({"schema_version":10,"operation":"run.start","host":"gpu","params":{"program":{"argv":["true"]},"lazy":"project","wait_ms":1000}});
     assert!(schema.is_valid(&request));
     for (key, value) in [
         ("lazy", json!("")),
@@ -170,7 +172,7 @@ fn run_diff_request_bounds_and_path_filter_are_validated() {
     let schema = validator();
     let key = format!("2000000000-{}", "b".repeat(64));
     let valid = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.diff",
         "host": "gpu",
         "params": {
@@ -183,7 +185,7 @@ fn run_diff_request_bounds_and_path_filter_are_validated() {
     });
     assert!(schema.is_valid(&valid), "{valid}");
     let minimal = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.diff",
         "host": "gpu",
         "params": {"run_id": key}
@@ -217,7 +219,7 @@ fn until_match_requires_positive_wait_and_valid_options() {
     let key = format!("2000000000-{}", "b".repeat(64));
 
     let mut wait = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.wait",
         "host": "gpu",
         "params": {
@@ -309,7 +311,7 @@ fn network_and_cgroup_limits_enforce_schema_boundaries() {
     }
 
     let mut matrix = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.matrix",
         "params": {
             "hosts": ["gpu"],

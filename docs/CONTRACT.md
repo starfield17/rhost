@@ -1,7 +1,7 @@
 # rhost contract ledger
 
 This ledger is the authority for rhost product semantics. The production Rust
-implementation uses wire schema v9. The Go v3.1.0 implementation and its
+implementation uses wire schema v10. The Go v3.1.0 implementation and its
 conformance harness were archived out to the read-only `rhost-go-old` repository
 at the v4.4.1 split; they are no longer part of this tree and are not maintained.
 Maintenance does not grant permission to reinterpret execution evidence,
@@ -10,8 +10,8 @@ retryability, resource ownership, or destructive operations.
 ## Authority and evidence
 
 - [Architecture](ARCHITECTURE.md) explains the guarantees; this ledger identifies
-  them. The active [request](../schemas/request-v9.schema.json) and
-  [result](../schemas/result-v9.schema.json) schemas define the wire format.
+  them. The active [request](../schemas/request-v10.schema.json) and
+  [result](../schemas/result-v10.schema.json) schemas define the wire format.
   Only the latest generation lives in this tree. Use Git history or release
   tags for earlier generations.
 - Native live suites are available for manual pre-release verification against
@@ -29,7 +29,7 @@ retryability, resource ownership, or destructive operations.
   changing a contract or acceptance test, and the acceptance change then lands
   on its own with a `GateChange:` trailer (docs/MAINTENANCE.md).
 
-The JSON paths below use schema v9. Foreground execution and session payloads
+The JSON paths below use schema v10. Foreground execution and session payloads
 retain their published completion semantics. A dash means a CLI/environment guarantee whose
 observable outcome is in the associated operation envelope, not a new JSON field.
 Test symbols are stable pointers within the linked files.
@@ -74,7 +74,7 @@ Source: [persistent work](architecture/persistent-work.md).
 | --- | --- | --- | --- |
 | PERSIST-001 | Durable connections belong to OpenSSH; sessions to remote tmux/state; tunnels to dedicated masters and local records. No CLI-owned durable map or daemon. | `connection.status`, `session.list`, `tunnel.list` results | [process-boundary smoke](../tests/live/smoke.rs:smoke_core_workflows_cross_process_boundaries) |
 | PERSIST-002 | v4 does not adopt or delete v3 state. Upgrade requires explicitly closing old sessions/tunnels before switching; v4 uses a separate namespace. An explicit `RHOST_REMOTE_STATE` is the complete remote v4 root used consistently by exec cleanup, doctor and sessions. | `config::v4_state_dir`, `RHOST_STATE_DIR/v4` (audit trail), `${RHOST_REMOTE_STATE:-$HOME/.local/state/rhost/v4}` | [local state isolation](../tests/persistence.rs:v4_tunnel_listing_ignores_and_preserves_legacy_state); [remote root override](../src/transport/protocol.rs:wrapper_and_cleanup_resolve_the_same_remote_state_override) |
-| SESSION-001 | Freeze create/list/exec/send/read/attach/recover/close. Do not introduce scheduling, windows or layout management. | `operation` | [attach refusal](../tests/acceptance/session.rs:session_attach_is_refused_under_its_own_operation); [active schema](../schemas/result-v9.schema.json) |
+| SESSION-001 | Freeze create/list/exec/send/read/attach/recover/close. Do not introduce scheduling, windows or layout management. | `operation` | [attach refusal](../tests/acceptance/session.rs:session_attach_is_refused_under_its_own_operation); [active schema](../schemas/result-v10.schema.json) |
 | SESSION-002 | Preserve cwd, environment, shell process and discovery across CLI exits. | `data.sessions[]` | [state survives processes](../tests/live/session.rs:session_state_identity_and_byte_cursor_survive_cli_processes) |
 | SESSION-003 | Exec writes only when the idle managed shell owns the pane. A foreground REPL returns `SESSION_BUSY` without receiving command input. | `data.execution.status`, `error.code` | [busy refuses exec](../tests/live/session.rs:busy_program_refuses_exec_and_recover_restores_the_shell) |
 | SESSION-004 | All writers and close share the remote lock; paste plus Enter is one submission with invocation-local buffers. Lock contention is retryable `SESSION_UNHEALTHY`, with no submission. A send or close whose side effect is uncertain is not retryable without inspection. | `error.code`, `error.retryable` | [concurrent writer isolation](../tests/live/session.rs:killing_one_cli_keeps_the_remote_writer_and_session_alive); [helper evidence test](../src/session/remote/scripts.rs:send_and_close_only_report_success_after_their_effects_are_checked) |
@@ -125,7 +125,7 @@ Source: [files](architecture/files-and-json.md), [runtime](architecture/runtime.
 | HELPER-001 | Preparation uses a separate private cache, validates source/target/protocol/limits and observes executable SHA. Supplied/release bytes must match their full selected SHA before use or promotion. CI builds and tests the exact shipping Linux artifacts. HTTPS release downloads require a matching SHA-256 sidecar. | `data.helper`, `error.code` | [exact installation](../tests/helper_runs.rs:installer_rejects_wrong_binary_digest_before_replacing_a_working_image); [cached image](../tests/acceptance/helper.rs:same_source_cached_image_must_match_the_supplied_bytes); [real SSH image](../tests/helper_ssh.rs:exact_image_readonly_metadata_and_reconnect); [release download and cache](../tests/acceptance/helper.rs:release_helper_checks_the_sidecar_and_reuses_only_matching_cached_bytes) |
 | HELPER-002 | Metadata is read-only and reports effective remote time without rewriting it. Optional boot guards refuse changed/unavailable identity before capability effects. Missing SSH completion preserves uncertainty and known authentication/host-key failures retain their codes. | `data.context.boot_id`, `data.remote_time_unix`, `error.code` | [read-only clock](../tests/helper_runs.rs:metadata_observes_clock_high_water_without_rewriting_it); [boot guard](../tests/acceptance/remote_fs_native.rs:native_boot_guard_refuses_before_creating_requested_parents); [bootstrap failures](../tests/acceptance/helper.rs:bootstrap_preserves_known_ssh_failure_codes) |
 | REQUEST-001 | One bounded closed JSON document selects one operation. Invalid/duplicate input fails before SSH; argv, environment and stdin have explicit boundaries. No general batch/workflow engine or project/Git ownership is implied. | `operation`, `error.code` | [closed requests](../tests/run_request_contract.rs:invalid_or_ambiguous_requests_are_refused_by_the_contract); [duplicate input](../tests/acceptance/request.rs:raw_request_duplicates_and_invalid_file_parameters_stop_before_ssh) |
-| MCP-001 | Stdio tools use the same request/results and compact opt-in result schemas. Cancellation/EOF stop observers and prevent queued work submission; they never signal a Run. | Tool `structuredContent`, schema-v9 envelope | [schema equivalence](../tests/mcp_schema.rs:tool_schemas_preserve_contract_acceptance_and_stay_bounded); [queued cancellation](../tests/acceptance/mcp.rs:a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns); [EOF](../tests/acceptance/mcp.rs:mcp_eof_stops_active_observers_and_never_submits_queued_work) |
+| MCP-001 | Stdio tools use the same request/results and compact opt-in result schemas. Cancellation/EOF stop observers and prevent queued work submission; they never signal a Run. | Tool `structuredContent`, schema-v10 envelope | [schema equivalence](../tests/mcp_schema.rs:tool_schemas_preserve_contract_acceptance_and_stay_bounded); [queued cancellation](../tests/acceptance/mcp.rs:a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns); [EOF](../tests/acceptance/mcp.rs:mcp_eof_stops_active_observers_and_never_submits_queued_work) |
 | RELEASE-002 | A Cargo-version tag push publishes four native clients and two tested Linux helpers with SHA-256 sidecars from the same successful workflow run. Publication requires source, integrity, client and helper verification and refuses missing, extra or mismatched assets. Manual dispatch rehearses the build and verification. | Six binaries with their named SHA-256 sidecars | [complete inventory](../tests/release_assets.rs:all_six_native_assets_and_their_sidecars_pass_publication_verification); [inventory and checksum refusals](../tests/release_assets.rs:incomplete_or_substituted_release_assets_fail_closed) |
 
 ## Mechanisms deliberately not frozen
@@ -154,11 +154,11 @@ made to parse a Rust implementation's private marker protocol.
 
 The historical regression index is [history.json](../tests/fixtures/history.json).
 
-| MCP-002 | Core discovery/diagnosis, tunnel, audit, transfer, and session tools use the same capability execution and schema-v9 results as CLI/request. Local discovery and local tunnel/audit ops have no target and refuse boot guards; remote operations enforce optional `if_boot_id` before effects (except `connection.wait`, which uses `after_boot`). Session cancellation stops observation, never implicitly sends a pane key; a submitted timeout remains in force if its helper continues. Unknown creation/input remains non-retryable with available evidence. | operation-specific tool schemas and existing capability DTOs | [local entries](../tests/acceptance/core_request.rs:local_discovery_has_no_target_and_matches_cli_and_mcp); [refusals](../tests/acceptance/core_request.rs:core_invalid_parameters_and_target_policies_refuse_before_ssh); [diagnostics](../tests/acceptance/core_request.rs:diagnostic_failure_keeps_the_same_report_and_control_evidence); [input projection](../tests/mcp_schema.rs:tool_input_projection_preserves_target_and_parameter_refusals); [parity and boot guard](../tests/acceptance/mcp_parity.rs:mcp_if_boot_id_enforced_across_term_transfer_brief_and_admin) |
+| MCP-002 | Core discovery/diagnosis, tunnel, audit, transfer, and session tools use the same capability execution and schema-v10 results as CLI/request. Local discovery and local tunnel/audit ops have no target and refuse boot guards; remote operations enforce optional `if_boot_id` before effects (except `connection.wait`, which uses `after_boot`). Session cancellation stops observation, never implicitly sends a pane key; a submitted timeout remains in force if its helper continues. Unknown creation/input remains non-retryable with available evidence. | operation-specific tool schemas and existing capability DTOs | [local entries](../tests/acceptance/core_request.rs:local_discovery_has_no_target_and_matches_cli_and_mcp); [refusals](../tests/acceptance/core_request.rs:core_invalid_parameters_and_target_policies_refuse_before_ssh); [diagnostics](../tests/acceptance/core_request.rs:diagnostic_failure_keeps_the_same_report_and_control_evidence); [input projection](../tests/mcp_schema.rs:tool_input_projection_preserves_target_and_parameter_refusals); [parity and boot guard](../tests/acceptance/mcp_parity.rs:mcp_if_boot_id_enforced_across_term_transfer_brief_and_admin) |
 
 ## Bounded admission, discovery and recovery
 
-See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files reference](../skills/rhost/references/FILES.md) for current schema-v9 usage.
+See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files reference](../skills/rhost/references/FILES.md) for current schema-v10 usage.
 
 | ID | Required behavior | JSON path | Executable evidence |
 | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files refer
 
 | ID | Required behavior | JSON path | Executable evidence |
 | --- | --- | --- | --- |
-| WIRE-009 | Requests and results use schema 9. Keep only the active pair in `schemas/`. Every request operation has a result operation, and every result operation has a DTO case or fixture. | `schema_version`, `operation` | [schema inventory](../tests/contracts.rs:only_active_schemas_are_present) and [operation coverage](../tests/contracts.rs:active_fixtures_and_cases_cover_every_schema_operation) |
+| WIRE-009 | Requests and results use schema 10. Reject earlier request generations before SSH with `CONFIG_INVALID`. Keep only the active pair in `schemas/`. Every request operation has a result operation, and every result operation has a DTO case or fixture. | `schema_version`, `operation` | [previous generation refusal](../tests/acceptance/request.rs:previous_generation_is_refused_before_ssh_in_the_current_envelope), [schema inventory](../tests/contracts.rs:only_active_schemas_are_present) and [operation coverage](../tests/contracts.rs:active_fixtures_and_cases_cover_every_schema_operation) |
 | CALLER-001 | Optional Run launch identity is resolved from remote metadata and a private caller ledger. An unexpired tag reuses the original key for the same launch payload and refuses a different one before SSH. Explicit identities take precedence. | `data.run.generation`, `data.run.run_id`, `error.code` | [tag replay and local refusal](../tests/acceptance/caller_v7.rs:run_tag_retries_across_processes_and_wait_passes_exit_code) |
 | FS-014 | Existing-file writes and patches use an explicit or previously observed SHA-256 for remote CAS. Missing observations cause a validation-stage `PRECONDITION_REQUIRED` before SSH. A corrupt ledger is treated as empty. | `error.recovery`, `data.sha256`, `data.mutation` | [local refusal and corrupt cache](../tests/acceptance/caller_v7.rs:local_observation_enables_cas_and_corruption_refuses_before_ssh); [live CAS](../tests/live/files.rs:caller_cas_images_and_default_directory_exclusions) |
 | RUN-009 | Wait observes RH02 FOLLOW until leader completion, loss, cancellation or a local timeout. A local interruption preserves the most recent available snapshot and leaves the Run active. Wait exits with the remote status, 128 plus the recognized signal number, 124 on timeout, 130/143 on local cancellation or 255 on loss. An observed lost Run uses a successful envelope. A `last` cursor resumes the previous delivered offset. | `data.run.status`, `data.run.completion`, `data.stdout.next`, `data.stderr.next`, `error.code` | [timeout then completion](../tests/acceptance/caller_v7.rs:wait_timeout_preserves_snapshot_and_run_can_finish); [SSH stream and resume](../tests/live/runs.rs:caller_start_and_stream_wait_across_processes) |
@@ -215,7 +215,7 @@ See [MCP setup and profiles](../skills/rhost/references/MCP.md) and [Files refer
 The [platform matrix](../README.md#freebsd-remote-support) describes the
 verified amd64 scope. SSH-005 and HELPER-002 use the same 16 random
 bytes from `kern.boot_id`, formatted in byte order as lowercase UUID text.
-The v9 observe and wait results admit `kern.boot_id` as a source.
+The v10 observe and wait results admit `kern.boot_id` as a source.
 Missing, malformed or all-zero evidence yields `unknown` on observation
 and `CONTEXT_UNAVAILABLE` on guarded operations. Clock corrections can move
 `kern.boottime`, so FreeBSD never uses it to confirm a transition.

@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 
 fn validator() -> jsonschema::Validator {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v10.schema.json"))
         .unwrap_or_else(|error| panic!("schema JSON: {error}"));
     jsonschema::validator_for(&schema).unwrap_or_else(|error| panic!("schema: {error}"))
 }
@@ -13,7 +13,7 @@ fn recovery() -> Value {
 
 fn running() -> Value {
     let stream = json!({"from": 0, "next": 0, "observed_bytes": 0, "content_base64": "", "open": true, "incomplete": false});
-    json!({"schema_version": 9, "operation": "run.poll", "ok": true, "host": "gpu", "error": null,
+    json!({"schema_version": 10, "operation": "run.poll", "ok": true, "host": "gpu", "error": null,
         "data": {"run": {"generation": "a".repeat(32), "run_id": format!("2000000000-{}", "b".repeat(64)), "status": "running", "containment":"pgid", "containment_populated":null}, "stdout": stream, "stderr": stream, "stale": false}})
 }
 
@@ -65,7 +65,7 @@ fn disconnected_observations_are_stale_failures_not_running_success() {
 fn usage_and_expiry_failures_have_closed_machine_readable_envelopes() {
     let schema = validator();
     for (operation, code) in [("request", "USAGE_ERROR"), ("run.start", "REQUEST_EXPIRED")] {
-        let mut result = json!({"schema_version": 9, "operation": operation, "ok": false, "host": null, "data": null,
+        let mut result = json!({"schema_version": 10, "operation": operation, "ok": false, "host": null, "data": null,
             "error": {"code": code, "message": "refused", "retryable": false,"recovery":recovery()}});
         assert!(schema.is_valid(&result));
         result["error"]["surprise"] = json!(true);
@@ -81,7 +81,7 @@ fn each_operation_owns_its_success_and_failure_payload() {
     for (operation, data) in [
         (
             "metadata",
-            serde_json::from_str::<Value>(include_str!("fixtures/result-v9-valid.json"))
+            serde_json::from_str::<Value>(include_str!("fixtures/result-v10-valid.json"))
                 .unwrap_or_else(|e| panic!("fixtures: {e}"))
                 .as_array()
                 .and_then(|items| items.iter().find(|f| f["name"] == "metadata"))
@@ -128,7 +128,7 @@ fn each_operation_owns_its_success_and_failure_payload() {
             }),
         ),
     ] {
-        let mut result = json!({"schema_version": 9, "operation": operation, "ok": true, "host": "gpu", "data": data, "error": null});
+        let mut result = json!({"schema_version": 10, "operation": operation, "ok": true, "host": "gpu", "data": data, "error": null});
         assert!(schema.is_valid(&result), "{result}");
         result["ok"] = json!(false);
         result["error"] = json!({"code": "STATE_UNAVAILABLE", "message": "unavailable", "retryable": false,"recovery":recovery()});
@@ -147,7 +147,7 @@ fn wait_match_evidence_is_closed_and_consistent_with_matched_flag() {
     let schema = validator();
     let stream = json!({"observed_bytes": 20, "retained_bytes": 20, "open": true, "incomplete": false, "unavailable_after": 0, "from": 0, "next": 20, "content_base64": ""});
     let mut wait = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.wait",
         "ok": true,
         "host": "gpu",
@@ -204,7 +204,7 @@ fn resources_telemetry_and_oom_killed_attribution_match_schema() {
     let schema = validator();
     let run_id = format!("2000000000-{}", "b".repeat(64));
     let mut autopsy = json!({
-        "schema_version": 9,
+        "schema_version": 10,
         "operation": "run.autopsy",
         "ok": true,
         "host": "gpu",

@@ -301,7 +301,7 @@ exec "$@""#,
 
     let req = |boot: &str, cmd: &str| {
         let payload = serde_json::json!({
-            "schema_version": 9,
+            "schema_version": 10,
             "operation": "exec",
             "host": "gpu",
             "if_boot_id": boot,

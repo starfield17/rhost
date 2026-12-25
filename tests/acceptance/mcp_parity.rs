@@ -95,7 +95,7 @@ fn mcp_tunnel_open_list_close_and_boot_guard() -> Result<(), String> {
     let (_, req_list) = envelope_with_stdin(
         &h,
         &["request", "--from", "-"],
-        br#"{"schema_version":9,"operation":"tunnel.list","params":{}}"#,
+        br#"{"schema_version":10,"operation":"tunnel.list","params":{}}"#,
     )?;
     assert_eq!(listed, cli_list);
     assert_eq!(req_list, cli_list);
@@ -131,7 +131,7 @@ fn mcp_audit_and_connection_reset_match_cli() -> Result<(), String> {
     let (_, req_reset) = envelope_with_stdin(
         &h,
         &["request", "--from", "-"],
-        br#"{"schema_version":9,"operation":"connection.reset","host":"gpu","params":{}}"#,
+        br#"{"schema_version":10,"operation":"connection.reset","host":"gpu","params":{}}"#,
     )?;
     assert_eq!(
         reset["data"]["master_status"],
@@ -152,7 +152,7 @@ fn mcp_audit_and_connection_reset_match_cli() -> Result<(), String> {
     let (_, audit_req) = envelope_with_stdin(
         &h,
         &["request", "--from", "-"],
-        br#"{"schema_version":9,"operation":"audit","params":{"host":"gpu","limit":10}}"#,
+        br#"{"schema_version":10,"operation":"audit","params":{"host":"gpu","limit":10}}"#,
     )?;
     assert_eq!(audit_mcp, audit_cli);
     assert_eq!(audit_req, audit_cli);

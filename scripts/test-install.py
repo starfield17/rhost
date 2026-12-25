@@ -172,6 +172,16 @@ fi
                   f"default install did not update the active standalone binary: {updated.stderr}")
             check("not on your PATH" not in updated.stdout,
                   "installer warned after updating the active binary")
+            for generation, nested in ((9, 9), (10, 10), (10, 9)):
+                active.write_text(f'''#!/bin/sh
+printf '%s\\n' '{{"schema_version":{generation},"operation":"version","ok":true,"data":{{"version":"1.0.0","schema_version":{nested}}},"error":null}}'
+''')
+                active.chmod(0o755)
+                updated = run(root, None, mode, RHOST_VERSION="1.2.3",
+                              RHOST_TEST_UNAME_S="Darwin", RHOST_TEST_UNAME_M="arm64")
+                check(updated.returncode == 0, updated.stderr)
+                check((active.read_text() == "verified binary\n") == (generation == nested),
+                      f"unexpected installer decision for generations {generation}/{nested}")
             active.unlink()
             managed = root / "managed"
             managed.mkdir()

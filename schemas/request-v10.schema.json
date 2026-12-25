@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "rhost structured request v9",
+  "title": "rhost structured request v10",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,7 +10,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 9
+      "const": 10
     },
     "operation": {
       "enum": [
@@ -3488,5 +3488,5 @@
       }
     }
   },
-  "$id": "https://github.com/starfield17/rhost/schemas/request-v9.schema.json"
+  "$id": "https://github.com/starfield17/rhost/schemas/request-v10.schema.json"
 }

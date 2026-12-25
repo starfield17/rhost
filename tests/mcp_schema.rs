@@ -1,6 +1,7 @@
 //! Advertised schemas are specializations of the authoritative contract.
 #[path = "../src/mcp/schemas.rs"]
 mod schemas;
+use rhost::SCHEMA_VERSION;
 use serde_json::{Value, json};
 
 /// The v7 tools and the structured operations each one dispatches to.
@@ -111,13 +112,14 @@ fn input(tool: &str) -> Value {
 #[test]
 fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
 -> Result<(), Box<dyn std::error::Error>> {
-    let result: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
+    let result: Value = serde_json::from_str(include_str!("../schemas/result-v10.schema.json"))?;
     let fixtures: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/result-v9-valid.json"))?;
+        serde_json::from_str(include_str!("../tests/fixtures/result-v10-valid.json"))?;
     let full = jsonschema::validator_for(&result)?;
     let mut bytes = 0;
     for (tool, operations) in TOOLS {
         let advertised = schemas::output(operations);
+        assert_eq!(advertised["properties"]["schema_version"]["const"], 10);
         bytes += serde_json::to_vec(&input(tool))?.len();
         bytes += serde_json::to_vec(&advertised)?.len();
         let validator = jsonschema::validator_for(&advertised)?;
@@ -146,7 +148,7 @@ fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
             assert!(!validator.is_valid(&extra), "{tool}: {operation}");
         }
         assert!(!validator.is_valid(
-            &json!({"schema_version":9,"operation":"unrelated","ok":false,"data":null,"error":null})
+            &json!({"schema_version":10,"operation":"unrelated","ok":false,"data":null,"error":null})
         ));
     }
     eprintln!("advertised schemas occupy {bytes} bytes");

@@ -9,7 +9,7 @@ fn only_active_schemas_are_present() -> std::io::Result<()> {
         .map(|entry| entry.map(|file| file.file_name()))
         .collect::<Result<Vec<_>, _>>()?;
     names.sort();
-    assert_eq!(names, ["request-v9.schema.json", "result-v9.schema.json"]);
+    assert_eq!(names, ["request-v10.schema.json", "result-v10.schema.json"]);
     Ok(())
 }
 
@@ -17,11 +17,13 @@ fn only_active_schemas_are_present() -> std::io::Result<()> {
 fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Error>> {
     let cases = contract_cases::cases()?;
     assert_eq!(cases.len(), 38);
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v10.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
     for mut case in cases {
         assert!(validator.is_valid(&case), "active schema rejected {case}");
-        assert_eq!(case["schema_version"], 9);
+        assert_eq!(case["schema_version"], 10);
+        case["schema_version"] = 9.into();
+        assert!(!validator.is_valid(&case));
         case["schema_version"] = 8.into();
         assert!(!validator.is_valid(&case));
         case.as_object_mut()
@@ -34,20 +36,23 @@ fn actual_dtos_match_independent_schema() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 fn active_validator_detects_closed_object_growth() -> Result<(), Box<dyn std::error::Error>> {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v10.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
     let mut version = contract_cases::cases()?
         .into_iter()
         .find(|case| case["operation"] == "version" && case["ok"] == true)
         .ok_or("missing successful version case")?;
     assert!(validator.is_valid(&version));
+    let mut previous = version.clone();
+    previous["data"]["schema_version"] = 9.into();
+    assert!(!validator.is_valid(&previous));
     version["data"]
         .as_object_mut()
         .ok_or("version data is not an object")?
         .insert("future_required_field".to_string(), true.into());
     assert!(
         !validator.is_valid(&version),
-        "a v9 closed-object addition must bump the schema generation"
+        "a v10 closed-object addition must bump the schema generation"
     );
     Ok(())
 }
@@ -55,7 +60,7 @@ fn active_validator_detects_closed_object_growth() -> Result<(), Box<dyn std::er
 #[test]
 fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dyn std::error::Error>>
 {
-    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v9.schema.json"))?;
+    let schema: Value = serde_json::from_str(include_str!("../schemas/result-v10.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
 
     let mut covered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -65,7 +70,8 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
         }
     }
 
-    let fixtures: Vec<Value> = serde_json::from_str(include_str!("fixtures/result-v9-valid.json"))?;
+    let fixtures: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/result-v10-valid.json"))?;
     for fixture in &fixtures {
         let name = fixture["name"].as_str().unwrap_or("<unnamed>");
         let result = &fixture["result"];
@@ -74,6 +80,15 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
             "active fixture {name} is rejected by the active schema: {result}"
         );
         let op = result["operation"].as_str().unwrap_or("<missing>");
+        if matches!(op, "metadata" | "helper.prepare") && result["ok"] == true {
+            assert_eq!(
+                result["data"]["schema_generations"],
+                serde_json::json!([10])
+            );
+            let mut previous = result.clone();
+            previous["data"]["schema_generations"] = serde_json::json!([9]);
+            assert!(!validator.is_valid(&previous));
+        }
         if op == "run.diff" && result["ok"] == true {
             let data = &result["data"];
             let coverage = &data["coverage"];
@@ -97,10 +112,10 @@ fn active_fixtures_and_cases_cover_every_schema_operation() -> Result<(), Box<dy
         .as_array()
         .ok_or("schema has no operation enum")?;
     assert_eq!(operations.len(), 64);
-    let request: Value = serde_json::from_str(include_str!("../schemas/request-v9.schema.json"))?;
+    let request: Value = serde_json::from_str(include_str!("../schemas/request-v10.schema.json"))?;
     for (document, filename) in [
-        (&request, "request-v9.schema.json"),
-        (&schema, "result-v9.schema.json"),
+        (&request, "request-v10.schema.json"),
+        (&schema, "result-v10.schema.json"),
     ] {
         assert_eq!(
             document["$id"],

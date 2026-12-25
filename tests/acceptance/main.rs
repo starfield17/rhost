@@ -3,7 +3,7 @@
 //! These tests drive the built binary the way an agent does: argv in, envelope
 //! out. They are the candidate's own acceptance evidence, independent of the
 //! frozen Go unit tests, and every document the binary prints on stdout is
-//! validated against `schemas/result-v9.schema.json` before any field of it is
+//! validated against `schemas/result-v10.schema.json` before any field of it is
 //! inspected.
 //!
 //! The stubs stop at the OpenSSH boundary. They deliberately neither emit nor
@@ -61,7 +61,7 @@ fn version_reports_the_binary_and_the_schema_independently() -> Result<(), Strin
     assert_eq!(outcome.status, 0);
     assert_eq!(outcome.stderr, "", "no diagnostics may join the document");
     assert_eq!(operation(&value), "version");
-    assert_eq!(value["schema_version"], 9);
+    assert_eq!(value["schema_version"], 10);
     assert_eq!(
         value
             .pointer("/data/version")
@@ -72,7 +72,7 @@ fn version_reports_the_binary_and_the_schema_independently() -> Result<(), Strin
     );
     assert_eq!(
         value.pointer("/data/schema_version"),
-        Some(&serde_json::Value::from(9)),
+        Some(&serde_json::Value::from(10)),
         "the data must agree with the envelope"
     );
     harness.assert_no_remote_tool("version")
@@ -84,6 +84,13 @@ fn human_version_output_has_no_counterpart_only_where_the_schema_allows_none() -
     let harness = Harness::open("version-human")?;
     let outcome = run(&harness, &["version"])?;
     assert_eq!(outcome.status, 0);
+    assert!(
+        outcome.stdout.lines().any(|line| line
+            .strip_prefix("schema version")
+            .is_some_and(|v| v.trim() == "10")),
+        "{}",
+        outcome.stdout
+    );
     assert!(
         outcome.stdout.contains(env!("CARGO_PKG_VERSION")),
         "human output must name the version: {:?}",
