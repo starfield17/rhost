@@ -125,9 +125,8 @@ static void command_child(int directory, int lock, rh_start *q, int out[2], int 
     close(out[1]);
     close(err[1]);
     close(directory);
-    if (write(ack[1], &ok, 1) != 1 || !ok)
+    if (!ok)
         _exit(126);
-    close(ack[1]);
     if (!q->inherit) {
         char **empty = calloc(1, sizeof *empty);
         if (!empty)
@@ -155,6 +154,10 @@ static void command_child(int directory, int lock, rh_start *q, int out[2], int 
             if (setenv(names[i], url, 1) < 0)
                 _exit(126);
     }
+    /* Announce readiness only after proxy variables and all other setup. */
+    if (write(ack[1], &ok, 1) != 1)
+        _exit(126);
+    close(ack[1]);
     execvp(q->argv[0], q->argv);
     _exit(errno == ENOENT ? 127 : 126);
 }

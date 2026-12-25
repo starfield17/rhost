@@ -349,8 +349,13 @@ int rh_tunnel_run(int in_fd, int out_fd, int lease) {
             if (!awaiting || (fds[nfds + 1].revents & (POLLHUP | POLLERR | POLLNVAL)))
                 break;
             listener = rh_netns_recv_listener(lease);
-            unsigned char ack = 1;
-            if (listener < 0 || !nonblock(listener) || write(lease, &ack, 1) != 1) {
+            /* Keep the channel alive to deliver a typed pre-exec refusal. */
+            unsigned char ack = listener >= 0 && nonblock(listener);
+            if (!ack && listener >= 0) {
+                close(listener);
+                listener = -1;
+            }
+            if (write(lease, &ack, 1) != 1) {
                 rc = 255;
                 break;
             }

@@ -421,6 +421,8 @@ int rh_mux(void) {
         if (fds[WORKERS + 3].revents) {
             int result = (fds[WORKERS + 3].revents & (POLLHUP | POLLERR | POLLNVAL)) ? -1 : write_frame(tun_in, &tun_tx, &tun_sent);
             if (result < 0) {
+                if (listener_lease >= 0)
+                    code = 255;
                 close(tun_in);
                 tun_in = -1;
                 reset(&tun_tx);
@@ -456,6 +458,8 @@ int rh_mux(void) {
             if (fds[i + 2].revents) {
                 int result = receive(workers[i].fd, &workers[i].reply);
             if (result <= 0) {
+                if (workers[i].id == lease_owner)
+                    revoke_listener();
                 int answered = workers[i].answered;
                 retire(&workers[i], result < 0);
                 if (!answered && !receipt(&workers[i], 1, "REMOTE_EXECUTION_UNKNOWN", "RH02 worker ended without a terminal receipt"))

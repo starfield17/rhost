@@ -175,12 +175,26 @@ SHA-256 bytes of the authorized destination and a u32 listener port.
 The launch fingerprint excludes wait and temporary port. Existing default
 and cgroup-only bytes remain unchanged.
 
-A dedicated RH02 session sends empty kind 23 before egress start. Success
-returns a u32 loopback port. The tunnel worker assigns high-bit stream IDs
+A dedicated RH02 session sends empty kind 23 before ordinary egress start.
+Success returns a u32 loopback port. With isolated networking (start bit 4),
+kind 23 carries a single byte 1 and returns reservation token 1 in the port
+field. The command child creates the listener inside its network namespace
+and passes the descriptor to the tunnel worker via SCM_RIGHTS. The worker
+acknowledges installation before exec. Setup failure refuses the launch
+with `UNSUPPORTED`. The mux revokes the lease when the waited start returns,
+is canceled or loses its channel, even if the command continues.
+
+The tunnel worker assigns high-bit stream IDs
 to accepts, sends empty kind 16 replies and reuses kind 17 data and kind 18
 half/full closes. Only an opted-in local channel handles these streams.
 The start wait owns the channel. Dropping it ends forwarding without
 altering the durable monitor's cancellation semantics.
+
+For incremental matching, FOLLOW appends a one-byte stream mask (1 stdout,
+2 stderr, 3 both). When selected data is ready, the helper sends a Run
+snapshot (kind 27) before DATA and ends that page after the selected bytes.
+The client validates the snapshot before scanning frames and can cancel
+the observation once it finds a match. Ordinary FOLLOW omits the mask.
 
 An exited ephemeral start or poll appends truncated and incomplete booleans,
 then a u32 count and up to 256 rows of path text, operation u8 (1 add,
