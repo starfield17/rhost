@@ -410,6 +410,58 @@ fn autopsy_links_live_pipe_ends_and_retains_terminal_usage() {
     assert!(terminal["data"]["live"].is_null());
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn non_linux_refuses_live_autopsy_and_linux_only_run_options_before_exec() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let (g, expiry) = namespace(&f);
+    let marker = f.root.join("must-not-run");
+    let script = format!("printf ran > {}", marker.display());
+
+    // cgroup containment must return UNSUPPORTED before exec on non-Linux hosts.
+    let mut cgroup = launch(&f, &g, expiry, &script);
+    cgroup["containment"] = "cgroup".into();
+    let cgroup_res = f.request(&message("run.start", cgroup));
+    assert_eq!(cgroup_res["ok"], false, "{cgroup_res}");
+    assert_eq!(cgroup_res["error"]["code"], "UNSUPPORTED", "{cgroup_res}");
+    assert!(!marker.exists());
+
+    // ephemeral must return UNSUPPORTED before exec on non-Linux hosts.
+    let cwd = f.root.join("ephemeral-cwd");
+    std::fs::create_dir(&cwd)?;
+    let mut eph = launch(&f, &g, expiry, &script);
+    eph["cwd"] = json!(cwd);
+    eph["ephemeral"] = true.into();
+    let eph_res = f.request(&message("run.start", eph));
+    assert_eq!(eph_res["ok"], false, "{eph_res}");
+    assert_eq!(eph_res["error"]["code"], "UNSUPPORTED", "{eph_res}");
+    assert!(!marker.exists());
+
+    // Live autopsy returns UNSUPPORTED_REMOTE_OS; terminal autopsy returns wait4 rusage.
+    let mut params = launch(&f, &g, expiry, "sleep 10");
+    params["wait_ms"] = 250.into();
+    let key = params["key"].clone();
+    let target = json!({"generation":g,"run_id":key});
+    let started = f.request(&message("run.start", params));
+    assert_eq!(started["data"]["run"]["status"], "running", "{started}");
+    let live = f.request(&message("run.autopsy", target.clone()));
+    assert_eq!(live["ok"], false, "{live}");
+    assert_eq!(live["error"]["code"], "UNSUPPORTED_REMOTE_OS", "{live}");
+    let signalled = f.request(&message(
+        "run.signal",
+        json!({"generation":g,"run_id":key,"signal":"KILL"}),
+    ));
+    assert_eq!(signalled["ok"], true, "{signalled}");
+    let done = finished(&f, &g, &key);
+    assert!(done["run"]["resources"]["rusage"]["max_rss_kib"].is_u64());
+    assert!(done["run"]["resources"]["memory_peak_bytes"].is_null());
+    let terminal = f.request(&message("run.autopsy", target));
+    assert_eq!(terminal["ok"], true, "{terminal}");
+    assert_eq!(terminal["data"]["run"], done["run"]);
+    assert!(terminal["data"]["live"].is_null());
+    Ok(())
+}
+
 #[test]
 fn ephemeral_never_falls_back_and_detects_drift() -> std::io::Result<()> {
     let f = Fixture::new();

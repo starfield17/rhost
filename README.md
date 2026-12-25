@@ -126,6 +126,32 @@ host with `cc`. Release helper downloads remain Linux-only.
 | Run autopsy | Degraded | Terminal records report `wait4` usage. Live Linux procfs inspection returns `UNSUPPORTED_REMOTE_OS`. |
 | cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
 
+## macOS (Darwin) remote support
+
+Remote source-build targets (`darwin-aarch64`, `darwin-x86_64`). Automatic
+helper preparation uses a verified cache or compiles locally on the remote
+host with `cc` (Xcode Command Line Tools). Release helper downloads remain
+Linux-only; offline helper packs (`RHOST_HELPER_PACK_DIR`) also work for
+Darwin targets.
+
+**Verification status:** The native `darwin-aarch64` C99 helper build (`clang
+-std=c99 -Wall -Wextra -Werror`) and its local acceptance/protocol/Run suites
+are verified in CI on `macos-15`, and Darwin target classification,
+`kern.bootsessionuuid` observation, `doctor`, `brief`, and boot guards are
+covered by offline acceptance tests. End-to-end live verification over SSH
+against a real remote macOS host has not yet been recorded (see
+[Maintenance policy](docs/MAINTENANCE.md#macos-darwin-remote-verification)).
+
+| Capability | Status | Behavior |
+| --- | --- | --- |
+| `exec`, `doctor`, `brief`, connection reuse | Implemented (CI / offline tested; real SSH pending) | Uses `/bin/sh` + `perl` `POSIX::setsid` + `bash` (`setsid` is absent on stock macOS). `doctor` reports missing tools individually. |
+| `observe`, `wait --after-boot`, boot guards | Implemented (CI / offline tested; real SSH pending) | `kern.bootsessionuuid` (lowercased) identifies the boot in both shell probes and the C99 helper. Missing, malformed, or all-zero values degrade to `unknown` / `CONTEXT_UNAVAILABLE` without falling back to `kern.boottime`. |
+| Native file read, write, patch and changeset apply | Implemented (CI native helper tested; real SSH pending) | Hash guards, no-follow opens (`O_NOFOLLOW`), and `flock` work without GNU `flock`; verified transfer checksums fall back to `shasum -a 256`. |
+| Detached PGID Runs and waited local egress | Implemented (CI native helper tested; real SSH pending) | Start, poll, wait, read logs, cancel, and RH02 local egress work via the native C99 helper (`wait4` RSS normalized from bytes to KiB). |
+| Sessions and guarded terminal input | Degraded | Stock macOS lacks `tmux` and `flock` (and ships BSD `base64` without `-w0`). Create and list report `REMOTE_DEPENDENCY_MISSING` when `tmux` or `flock` is absent. |
+| Run autopsy | Degraded | Terminal records report `wait4` usage with controller counters null. Live Linux procfs inspection returns `UNSUPPORTED_REMOTE_OS`. |
+| cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
+
 ## Docs, schemas, and verification
 
 - [Architecture and ownership](docs/ARCHITECTURE.md)

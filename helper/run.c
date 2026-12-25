@@ -1,4 +1,4 @@
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(__APPLE__)
 #define _XOPEN_SOURCE 700
 #endif
 #include "state.h"
@@ -172,7 +172,7 @@ static int submit(uint32_t kind, rh_reader *r) {
         error = "NAMESPACE_MISMATCH";
         goto refused;
     }
-#ifdef __FreeBSD__
+#ifndef __linux__
     if (q.cgroup || q.lazy || q.ephemeral) {
         const char *reason = q.cgroup ? "cgroup containment requires Linux cgroup v2" : q.lazy ? "lazy requires the Linux FUSE ABI" : "ephemeral requires Linux namespaces and overlayfs";
         rh_state_close(&s);

@@ -5,6 +5,9 @@
 #ifdef __FreeBSD__
 #include <sys/param.h>
 #include <sys/sysctl.h>
+#elif defined(__APPLE__)
+#include <sys/types.h>
+#include <libproc.h>
 #endif
 int rh_binary_hash(const char *executable, char out[65]) {
     int fd = -1;
@@ -17,6 +20,13 @@ int rh_binary_hash(const char *executable, char out[65]) {
     size_t size = sizeof path;
     if (sysctl(mib, 4, path, &size, NULL, 0) == 0 && size > 1 && path[size - 1] == 0)
         fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+#elif defined(__APPLE__)
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int n = proc_pidpath(getpid(), path, (uint32_t)sizeof path);
+    if (n > 0 && (size_t)n < sizeof path) {
+        path[n] = 0;
+        fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    }
 #endif
     if (fd < 0)
         fd = open(executable, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);

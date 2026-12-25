@@ -286,7 +286,12 @@ fn cgroup_unavailable_refuses_before_exec() -> Result<(), Box<dyn std::error::Er
     assert_eq!((request, kind), (1, 2));
     let mut reply = Reader(&reply);
     assert_eq!(reply.byte(), 1);
-    assert_eq!(reply.text(), "CONTAINMENT_UNAVAILABLE");
+    let expected = if cfg!(target_os = "linux") {
+        "CONTAINMENT_UNAVAILABLE"
+    } else {
+        "UNSUPPORTED"
+    };
+    assert_eq!(reply.text(), expected);
     let absent = state.call(3, &poll(&g, &id, 0, 0));
     let mut absent = Reader(&absent);
     assert_eq!(absent.byte(), 1);

@@ -141,6 +141,25 @@ rejection of a stale guard. Exercise guarded edits, changesets, detached
 Run logs and cancellation across invocations, waited HTTP egress and all
 Linux-only refusals. Keep real host details and transcripts untracked.
 
+## macOS (Darwin) remote verification
+
+macOS (Darwin) targets (`darwin-aarch64`, `darwin-x86_64`) are remote
+source-build targets. Keep the Linux release inventory and exact-binary gates
+unchanged. CI (`ci.yml` and `helper-verify.yml`) builds the `darwin-aarch64`
+C99 helper natively on `macos-15` with Clang `-std=c99 -Wall -Wextra -Werror`
+and runs `make check` plus `helper_protocol`, `helper_runs`, and `run_cli`.
+
+To complete real-SSH verification of the
+[Darwin capability matrix](../README.md#macos-darwin-remote-support), test
+manually over SSH against a real remote macOS host with Xcode Command Line
+Tools (`cc`) and explicit `RHOST_TEST_HOST` and `RHOST_BIN`: check `doctor`
+and `brief`, compare `observe` (`kern.bootsessionuuid`) with `helper prepare`
+metadata before and after an authorized reboot, verify `wait --after-boot` and
+`--if-boot-id` refusal, exercise guarded file edits/changesets, detached PGID
+Runs, waited HTTP egress, and verify `UNSUPPORTED` / `UNSUPPORTED_REMOTE_OS`
+for cgroup, ephemeral, lazy, and live autopsy. Keep real host details and
+transcripts untracked.
+
 ## Publication procedure
 
 1. Verify the version in `Cargo.toml` and its plugin mirrors. Run `make check`
