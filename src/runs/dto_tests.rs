@@ -70,3 +70,66 @@ fn run_diff_decode_validates_entries_and_cursor() {
     assert!(bad.text("ab").is_ok());
     assert!(super::dto::decode(26, &bad.0, false).is_err());
 }
+
+#[test]
+fn autopsy_resources_decode_cgroup_telemetry_and_oom_attribution() {
+    use crate::helper::Writer;
+
+    fn encode_autopsy(signal: u32, mask: u32, metrics: &[u64]) -> Vec<u8> {
+        let mut w = Writer::default();
+        let _ = w.text(&"a".repeat(32));
+        let _ = w.text(&format!("2000000000-{}", "b".repeat(64)));
+        w.byte(4); // exited
+        w.byte(2); // signal
+        w.int(signal);
+        w.int(mask);
+        for &m in metrics {
+            w.long(m);
+        }
+        w.byte(1); // cgroup
+        w.byte(1); // empty
+        w.byte(0); // live = false
+        w.0
+    }
+
+    // Full 12-bit cgroup telemetry with OOM kill attribution.
+    let oom_bytes = encode_autopsy(
+        9,
+        0xfff,
+        &[
+            100, 50, 4096, 16_777_216, 1, 2, 150_000, 100_000, 50_000, 1, 4, 25_000,
+        ],
+    );
+    let oom = super::dto::decode(20, &oom_bytes, true).unwrap_or_else(|e| panic!("oom: {e:?}"));
+    let res = &oom["run"]["resources"];
+    assert_eq!(res["memory_peak_bytes"], json!(16_777_216));
+    assert_eq!(res["memory_events"]["oom"], json!(1));
+    assert_eq!(res["memory_events"]["oom_kill"], json!(1));
+    assert_eq!(res["memory_events"]["high"], json!(2));
+    assert_eq!(res["cpu_stat"]["usage_usec"], json!(150_000));
+    assert_eq!(res["cpu_stat"]["nr_throttled"], json!(4));
+    assert_eq!(res["cpu_stat"]["throttled_usec"], json!(25_000));
+    assert_eq!(res["oom_killed"], json!(true));
+
+    // Ordinary SIGKILL (signal 9 with oom_kill == 0) must NOT set oom_killed.
+    let sigkill_bytes = encode_autopsy(
+        9,
+        0xfff,
+        &[
+            100, 50, 4096, 8_192_000, 0, 0, 50_000, 30_000, 20_000, 0, 0, 0,
+        ],
+    );
+    let sigkill =
+        super::dto::decode(20, &sigkill_bytes, true).unwrap_or_else(|e| panic!("sigkill: {e:?}"));
+    assert_eq!(sigkill["run"]["completion"]["signal"], json!(9));
+    assert_eq!(sigkill["run"]["resources"]["oom_killed"], json!(false));
+
+    // Legacy 9-bit mask (bits 0..=8) remains readable with null new counters.
+    let legacy_bytes = encode_autopsy(9, 0x1ff, &[10, 20, 1024, 4096, 1, 0, 30, 10, 20]);
+    let legacy =
+        super::dto::decode(20, &legacy_bytes, true).unwrap_or_else(|e| panic!("legacy: {e:?}"));
+    assert_eq!(legacy["run"]["resources"]["oom_killed"], json!(true));
+    assert!(legacy["run"]["resources"]["memory_events"]["oom"].is_null());
+    assert!(legacy["run"]["resources"]["cpu_stat"]["nr_throttled"].is_null());
+    assert!(legacy["run"]["resources"]["cpu_stat"]["throttled_usec"].is_null());
+}

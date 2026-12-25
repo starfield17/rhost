@@ -19,6 +19,7 @@ Claude Code / Codex / CLI / JSON (schema v9)
 - **OpenSSH instead of a custom SSH stack**: Reuses `~/.ssh/config` (aliases, `ProxyJump`, `Match`), `ssh-agent`, strict host-key verification, and `ControlMaster` (`ControlPersist=15m`). `rhost` never prompts for passwords, stores keys, or weakens host-key checks.
 - **Survives disconnects and timeouts**: Long-running jobs (`run start` / `rhost_run`) execute under a standalone remote monitor with durable state under `~/.local/state/rhost/v5` (`RHOST_REMOTE_STATE`). Client timeouts or cancellations only stop local observation, and uncertain submissions deduplicate safely.
 - **Scoped Run options** let a waited Run [use an authorized local HTTP or CONNECT destination](skills/rhost/references/RUNS.md#waited-local-egress) or [stage Linux cwd changes for review](skills/rhost/references/RUNS.md#ephemeral-runs) with `--ephemeral`. [Lazy workspaces](skills/rhost/references/RUNS.md#lazy-workspaces) use `--lazy <local_dir> --wait 30s` to fetch local blocks on demand over SSH.
+- Use `--until-match` on a waited start or `run wait` to wake on matching output. Linux Runs can [isolate networking](skills/rhost/references/RUNS.md#unprivileged-network-isolation), limit resources with cgroup v2, and inspect staged changes with `run diff` before applying or discarding them.
 - **Bounded reads and safe file edits**: File reads default to **8 KiB** (`8192` bytes) and Run/session log previews default to **4 KiB** (`4096` bytes) with byte cursors (`run watch` follows both streams) instead of flooding agent context. File replacements verify whole-file SHA-256 and record changesets for rollback (`fs undo`).
 - **C99 helper instead of remote Python**: Native file operations and recoverable Runs run through a standalone C99 binary (`helper/`) cached privately at `~/.cache/rhost/helper/`. Preparation reuses a valid cache, compiles with an existing remote C99 `cc`, or uploads a SHA-256-verified static Linux musl release binary (`linux-x86_64`, `linux-aarch64`), with no remote daemon and no package installs.
 
@@ -124,7 +125,7 @@ host with `cc`. Release helper downloads remain Linux-only.
 | Waited local egress | Supported | Verified HTTP over RH02 with `--egress-via-local` and an explicit allowed destination. |
 | Sessions and guarded terminal input | Degraded | Base systems lack tmux, Bash and the flock utility. Create and list report `REMOTE_DEPENDENCY_MISSING`. Only refusal was verified. |
 | Run autopsy | Degraded | Terminal records report `wait4` usage. Live Linux procfs inspection returns `UNSUPPORTED_REMOTE_OS`. |
-| cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
+| Network isolation, cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
 
 ## macOS (Darwin) remote support
 
@@ -150,7 +151,7 @@ against a real remote macOS host has not yet been recorded (see
 | Detached PGID Runs and waited local egress | Implemented (CI native helper tested; real SSH pending) | Start, poll, wait, read logs, cancel, and RH02 local egress work via the native C99 helper (`wait4` RSS normalized from bytes to KiB). |
 | Sessions and guarded terminal input | Degraded | Stock macOS lacks `tmux` and `flock` (and ships BSD `base64` without `-w0`). Create and list report `REMOTE_DEPENDENCY_MISSING` when `tmux` or `flock` is absent. |
 | Run autopsy | Degraded | Terminal records report `wait4` usage with controller counters null. Live Linux procfs inspection returns `UNSUPPORTED_REMOTE_OS`. |
-| cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
+| Network isolation, cgroup containment, ephemeral and lazy workspaces | Unsupported | `UNSUPPORTED` before execution. No fallback to a normal Run. |
 
 ## Docs, schemas, and verification
 

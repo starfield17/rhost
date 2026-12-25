@@ -446,5 +446,18 @@ fn mcp_run_error_lists_all_actions_and_fs_parity_works() -> Result<(), String> {
     assert_eq!(put_res["data"]["resume_enabled"], true);
     assert_eq!(put_res["data"]["checksum_verified"], true);
 
+    // rhost_run enforces cgroup requirement for resource limits before SSH.
+    let bad_limit = m.call(
+        10,
+        "rhost_run",
+        json!({
+            "action": "start",
+            "host": "gpu",
+            "memory_max_bytes": 16_777_216,
+            "program": {"argv": ["/bin/true"]}
+        }),
+    )?;
+    want_code(&bad_limit, "CONFIG_INVALID")?;
+
     m.close()
 }

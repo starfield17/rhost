@@ -1,4 +1,4 @@
-use super::{Input, json, milliseconds, program};
+use super::{Input, json, milliseconds, parse_cpu_max, parse_memory_max, parse_pids_max, program};
 pub(super) fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
     if p.operands.len() > 1 {
         return Err("matrix expects hosts in --hosts".into());
@@ -15,10 +15,20 @@ pub(super) fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
         ("subdir", "subdir"),
         ("tag", "idempotency_tag"),
         ("containment", "containment"),
+        ("network", "network"),
     ] {
         if let Some(value) = p.value(flag) {
             params[key] = value.into();
         }
+    }
+    if let Some(value) = p.value("memory-max") {
+        params["memory_max_bytes"] = parse_memory_max(value)?.into();
+    }
+    if let Some(value) = p.value("cpu-max") {
+        params["cpu_max_percent"] = parse_cpu_max(value)?.into();
+    }
+    if let Some(value) = p.value("pids-max") {
+        params["pids_max"] = parse_pids_max(value)?.into();
     }
     for (flag, key) in [
         ("deadline", "deadline_ms"),

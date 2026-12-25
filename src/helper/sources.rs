@@ -74,6 +74,8 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("monitor.c", include_str!("../../helper/monitor.c")),
     ("mux.c", include_str!("../../helper/mux.c")),
     ("mux.h", include_str!("../../helper/mux.h")),
+    ("netns.c", include_str!("../../helper/netns.c")),
+    ("netns.h", include_str!("../../helper/netns.h")),
     ("protocol.c", include_str!("../../helper/protocol.c")),
     ("protocol.h", include_str!("../../helper/protocol.h")),
     ("registry.h", include_str!("../../helper/registry.h")),

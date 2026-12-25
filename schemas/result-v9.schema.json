@@ -4375,7 +4375,8 @@
                 "rusage",
                 "memory_peak_bytes",
                 "memory_events",
-                "cpu_stat"
+                "cpu_stat",
+                "oom_killed"
               ],
               "properties": {
                 "rusage": {
@@ -4412,10 +4413,18 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": [
+                    "oom",
                     "oom_kill",
                     "high"
                   ],
                   "properties": {
+                    "oom": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
                     "oom_kill": {
                       "type": [
                         "integer",
@@ -4438,7 +4447,9 @@
                   "required": [
                     "usage_usec",
                     "user_usec",
-                    "system_usec"
+                    "system_usec",
+                    "nr_throttled",
+                    "throttled_usec"
                   ],
                   "properties": {
                     "usage_usec": {
@@ -4461,8 +4472,25 @@
                         "null"
                       ],
                       "minimum": 0
+                    },
+                    "nr_throttled": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "throttled_usec": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
                     }
                   }
+                },
+                "oom_killed": {
+                  "type": "boolean"
                 }
               }
             }

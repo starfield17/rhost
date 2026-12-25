@@ -4,6 +4,7 @@
 #include "state.h"
 #include "mux.h"
 #include "lazy.h"
+#include "netns.h"
 #include "registry.h"
 #include <dirent.h>
 #include <errno.h>
@@ -173,8 +174,11 @@ static int submit(uint32_t kind, rh_reader *r) {
         goto refused;
     }
 #ifndef __linux__
-    if (q.cgroup || q.lazy || q.ephemeral) {
-        const char *reason = q.cgroup ? "cgroup containment requires Linux cgroup v2" : q.lazy ? "lazy requires the Linux FUSE ABI" : "ephemeral requires Linux namespaces and overlayfs";
+    if (q.cgroup || q.lazy || q.ephemeral || q.network_none) {
+        const char *reason = q.network_none ? "network isolation requires Linux user and network namespaces" :
+                             q.cgroup ? "cgroup containment requires Linux cgroup v2" :
+                             q.lazy ? "lazy requires the Linux FUSE ABI" :
+                                      "ephemeral requires Linux namespaces and overlayfs";
         rh_state_close(&s);
         rh_start_free(&q);
         return rh_refuse(kind, "UNSUPPORTED", reason);
@@ -190,11 +194,9 @@ static int submit(uint32_t kind, rh_reader *r) {
         goto refused;
     }
     /* Observation wait is never part of the immutable key binding. */
-    size_t flags = q.cgroup || q.ephemeral || q.port || q.lazy;
-    size_t wait_at = r->size - 12 - flags - (q.port ? 36 : q.lazy ? 48 : 0);
     rh_buf canonical = {0};
-    rh_raw(&canonical, r->data, wait_at);
-    rh_raw(&canonical, r->data + wait_at + 4, 8 + flags + (q.port || q.lazy ? 32 : 0));
+    rh_raw(&canonical, r->data, q.wait_at);
+    rh_raw(&canonical, r->data + q.wait_at + 4, r->size - q.wait_at - 4 - q.tail_ephemeral);
     if (canonical.failed) {
         free(canonical.data);
         error = "STATE_UNAVAILABLE";
@@ -247,6 +249,10 @@ static int submit(uint32_t kind, rh_reader *r) {
         error = rg_capacity(&s, 0);
         if (error)
             goto refused;
+        if (q.network_none && !rh_netns_probe()) {
+            error = "UNSUPPORTED";
+            goto refused;
+        }
         if (q.cgroup && (!rh_cgroup_parent(&group) || pipe(startup) < 0)) {
             error = "CONTAINMENT_UNAVAILABLE";
             goto refused;
@@ -359,7 +365,7 @@ refused:
     rh_cgroup_close(&group, 1);
     const char *message = "Run submission refused";
     if (!strcmp(error, "UNSUPPORTED"))
-        message = q.lazy ? "lazy requires usable /dev/fuse and fusermount3" : "ephemeral requires unprivileged Linux user and mount namespaces, overlayfs and a supported cwd";
+        message = q.lazy ? "lazy requires usable /dev/fuse and fusermount3" : q.ephemeral ? "ephemeral requires unprivileged Linux user and mount namespaces, overlayfs and a supported cwd" : "network isolation requires unprivileged Linux user and network namespaces";
     rh_state_close(&s);
     rh_start_free(&q);
     return rh_refuse(kind, error, message);

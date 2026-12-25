@@ -1797,6 +1797,31 @@
           ],
           "default": "pgid"
         },
+        "network": {
+          "enum": [
+            "inherit",
+            "none"
+          ],
+          "default": "inherit",
+          "description": "Unprivileged Linux network namespace isolation (none) or inherited host network (inherit)."
+        },
+        "memory_max_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Cgroup v2 memory.max limit in bytes; requires containment=cgroup."
+        },
+        "cpu_max_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "description": "Cgroup v2 cpu.max quota percentage of one CPU core (N*1000 usec per 100000 usec period); requires containment=cgroup."
+        },
+        "pids_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304,
+          "description": "Cgroup v2 pids.max process limit; requires containment=cgroup."
+        },
         "idempotency_tag": {
           "type": "string",
           "minLength": 1,
@@ -1912,6 +1937,37 @@
                     "/"
                   ]
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "memory_max_bytes"
+                ]
+              },
+              {
+                "required": [
+                  "cpu_max_percent"
+                ]
+              },
+              {
+                "required": [
+                  "pids_max"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "containment"
+            ],
+            "properties": {
+              "containment": {
+                "const": "cgroup"
               }
             }
           }
@@ -3269,6 +3325,27 @@
           ],
           "default": "pgid"
         },
+        "network": {
+          "enum": [
+            "inherit",
+            "none"
+          ],
+          "default": "inherit"
+        },
+        "memory_max_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cpu_max_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "pids_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
         "idempotency_tag": {
           "type": "string",
           "minLength": 1,
@@ -3298,7 +3375,40 @@
         "wait": {
           "type": "boolean"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "memory_max_bytes"
+                ]
+              },
+              {
+                "required": [
+                  "cpu_max_percent"
+                ]
+              },
+              {
+                "required": [
+                  "pids_max"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "containment"
+            ],
+            "properties": {
+              "containment": {
+                "const": "cgroup"
+              }
+            }
+          }
+        }
+      ]
     },
     "fs_batch": {
       "type": "object",

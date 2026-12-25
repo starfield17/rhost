@@ -198,3 +198,64 @@ fn wait_match_evidence_is_closed_and_consistent_with_matched_flag() {
     bad_unmatched["data"]["match"]["line"] = json!("unexpected");
     assert!(!schema.is_valid(&bad_unmatched));
 }
+
+#[test]
+fn resources_telemetry_and_oom_killed_attribution_match_schema() {
+    let schema = validator();
+    let run_id = format!("2000000000-{}", "b".repeat(64));
+    let mut autopsy = json!({
+        "schema_version": 9,
+        "operation": "run.autopsy",
+        "ok": true,
+        "host": "gpu",
+        "error": null,
+        "data": {
+            "run": {
+                "generation": "a".repeat(32),
+                "run_id": run_id,
+                "status": "exited",
+                "completion": {"signal": 9},
+                "containment": "cgroup",
+                "containment_populated": false,
+                "resources": {
+                    "rusage": {"user_usec": 100, "system_usec": 50, "max_rss_kib": 4096},
+                    "memory_peak_bytes": 16_777_216,
+                    "memory_events": {"oom": 1, "oom_kill": 1, "high": 0},
+                    "cpu_stat": {
+                        "usage_usec": 150_000,
+                        "user_usec": 100_000,
+                        "system_usec": 50_000,
+                        "nr_throttled": 3,
+                        "throttled_usec": 25_000
+                    },
+                    "oom_killed": true
+                }
+            },
+            "live": null
+        }
+    });
+    assert!(schema.is_valid(&autopsy), "{autopsy}");
+    autopsy["data"]["run"]["resources"]["oom_killed"] = json!(false);
+    assert!(schema.is_valid(&autopsy), "{autopsy}");
+
+    let mut bad_type = autopsy.clone();
+    bad_type["data"]["run"]["resources"]["oom_killed"] = Value::Null;
+    assert!(!schema.is_valid(&bad_type));
+
+    for missing in ["oom", "oom_kill", "high"] {
+        let mut broken = autopsy.clone();
+        broken["data"]["run"]["resources"]["memory_events"]
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("memory_events"))
+            .remove(missing);
+        assert!(!schema.is_valid(&broken), "missing memory_events.{missing}");
+    }
+    for missing in ["nr_throttled", "throttled_usec"] {
+        let mut broken = autopsy.clone();
+        broken["data"]["run"]["resources"]["cpu_stat"]
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("cpu_stat"))
+            .remove(missing);
+        assert!(!schema.is_valid(&broken), "missing cpu_stat.{missing}");
+    }
+}

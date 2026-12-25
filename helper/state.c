@@ -316,7 +316,7 @@ int rh_status_write(int directory, const rh_status *s) {
 int rh_status_read(int directory, rh_status *s) {
     unsigned char *data = NULL;
     size_t size = 0;
-    if (!rh_file(directory, "status", &data, &size, 160))
+    if (!rh_file(directory, "status", &data, &size, 256))
         return 0;
     int cgroup = size == 51 && !memcmp(data, "RHST0002", 8);
     int measured = size >= 54 && !memcmp(data, "RHST0003", 8);

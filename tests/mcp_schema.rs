@@ -149,6 +149,7 @@ fn tool_schemas_preserve_contract_acceptance_and_stay_bounded()
             &json!({"schema_version":9,"operation":"unrelated","ok":false,"data":null,"error":null})
         ));
     }
+    eprintln!("advertised schemas occupy {bytes} bytes");
     assert!(bytes < 20 * 1024, "advertised schemas occupy {bytes} bytes");
     Ok(())
 }
@@ -183,8 +184,10 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"start","ephemeral":true,"cwd":"/srv/project","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"start","wait_ms":5000,"until_match":"READY","match_mode":"regex","match_stream":"stderr","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"wait","run_id":key,"timeout_ms":5000,"until_match":"READY","from_offset":"last"}),
+                json!({"host":"gpu","action":"start","network":"none","containment":"cgroup","memory_max_bytes":16_777_216,"cpu_max_percent":50,"pids_max":32,"program":{"argv":["true"]}}),
+                json!({"host":"gpu","action":"start","network":"none","containment":"cgroup","pids_max":32,"ephemeral":true,"cwd":"project","wait_ms":5000,"until_match":"READY","program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"list"}),
-                json!({"action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
+                json!({"action":"matrix","hosts":["gpu"],"tree":"project","network":"none","containment":"cgroup","memory_max_bytes":16_777_216,"program":{"argv":["true"]}}),
             ],
             vec![
                 json!({"host":"gpu"}),
@@ -201,6 +204,13 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
                 json!({"host":"gpu","action":"wait","run_id":key,"match_mode":"regex"}),
                 json!({"host":"gpu","action":"wait","run_id":key,"until_match":"READY","from_offset":0,"stdout_since":0}),
                 json!({"host":"gpu","action":"list","lazy":"project"}),
+                json!({"host":"gpu","action":"list","network":"none"}),
+                json!({"host":"gpu","action":"diff","run_id":key,"network":"none"}),
+                json!({"host":"gpu","action":"diff","run_id":key,"until_match":"READY"}),
+                json!({"host":"gpu","action":"wait","run_id":key,"until_match":"READY","offset_bytes":0}),
+                json!({"host":"gpu","action":"start","memory_max_bytes":16_777_216,"program":{"argv":["true"]}}),
+                json!({"host":"gpu","action":"start","containment":"pgid","cpu_max_percent":50,"program":{"argv":["true"]}}),
+                json!({"host":"gpu","action":"start","containment":"cgroup","pids_max":0,"program":{"argv":["true"]}}),
                 json!({"host":"gpu","action":"start","egress_via_local":true}),
                 json!({"host":"gpu","action":"autopsy"}),
                 json!({"host":"gpu","action":"matrix","hosts":["gpu"],"tree":"project","program":{"argv":["true"]}}),
