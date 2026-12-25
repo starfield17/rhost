@@ -17,6 +17,9 @@ pub fn bind(
     {
         return Err(protocol("foreign Run observation"));
     }
+    if kind == 26 && (data["generation"].as_str() != generation || data["run_id"].as_str() != key) {
+        return Err(protocol("foreign Run diff"));
+    }
     if matches!(kind, 5 | 21 | 22) && data["run_id"].as_str() != key {
         return Err(protocol("foreign signal receipt"));
     }
@@ -119,6 +122,94 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
             json!({
                 "run_id": id,
                 "decision": if kind == 21 { "applied" } else { "discarded" },
+            })
+        }
+        26 => {
+            let generation = r.text()?;
+            let run_id = r.text()?;
+            super::request::generation(&generation)?;
+            super::request::key(&run_id)?;
+            let filter = r.text()?;
+            if !filter.is_empty() {
+                super::request::relpath(&filter)
+                    .map_err(|_| protocol("invalid diff filter path"))?;
+            }
+            let changes_truncated = r.boolean()?;
+            let incomplete = r.boolean()?;
+            let count = r.int()?;
+            if count > 256 {
+                return Err(protocol("excessive diff change count"));
+            }
+            let mut changes = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                let path = r.text()?;
+                if path.is_empty()
+                    || path.starts_with('/')
+                    || path.len() > 4095
+                    || path
+                        .split('/')
+                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+                {
+                    return Err(protocol("invalid diff change path"));
+                }
+                let operation = match r.byte()? {
+                    1 => "added",
+                    2 => "modified",
+                    3 => "deleted",
+                    _ => return Err(protocol("invalid diff operation")),
+                };
+                let entry_kind = match r.byte()? {
+                    1 => "regular",
+                    2 => "directory",
+                    3 => "symlink",
+                    4 => "non_regular",
+                    _ => return Err(protocol("invalid diff entry kind")),
+                };
+                let flags = r.byte()?;
+                if flags > 3 {
+                    return Err(protocol("invalid diff entry flags"));
+                }
+                let before_bytes = r.long()?;
+                let after_bytes = r.long()?;
+                if before_bytes > i64::MAX as u64 || after_bytes > i64::MAX as u64 {
+                    return Err(protocol("diff byte count out of range"));
+                }
+                changes.push(json!({
+                    "path": path,
+                    "operation": operation,
+                    "kind": entry_kind,
+                    "binary": (flags & 1) != 0,
+                    "whiteout": (flags & 2) != 0,
+                    "before_bytes": before_bytes,
+                    "after_bytes": after_bytes,
+                    "byte_delta": after_bytes as i64 - before_bytes as i64,
+                }));
+            }
+            let from = r.long()?;
+            let next = r.long()?;
+            let observed_bytes = r.long()?;
+            let diff = r.text()?;
+            if next < from || next - from != diff.len() as u64 || next > observed_bytes {
+                return Err(protocol("inconsistent diff byte cursor"));
+            }
+            let more = next < observed_bytes;
+            json!({
+                "generation": generation,
+                "run_id": run_id,
+                "path": (!filter.is_empty()).then_some(filter),
+                "changes": changes,
+                "changes_truncated": changes_truncated,
+                "incomplete": incomplete,
+                "diff": diff,
+                "diff_truncated": more,
+                "coverage": {
+                    "from": from,
+                    "next": next,
+                    "observed_bytes": observed_bytes,
+                    "more": more,
+                    "reason": if more { "bytes" } else { "eof" },
+                    "next_request": null,
+                },
             })
         }
         20 => {

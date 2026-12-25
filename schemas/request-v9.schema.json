@@ -61,6 +61,7 @@
         "connection.observe",
         "connection.wait",
         "run.autopsy",
+        "run.diff",
         "run.apply",
         "run.discard",
         "tunnel.open",
@@ -1443,6 +1444,52 @@
               },
               "run_id": {
                 "$ref": "#/$defs/key"
+              }
+            }
+          }
+        },
+        "required": [
+          "host"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "run.diff"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id"
+            ],
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/generation"
+              },
+              "run_id": {
+                "$ref": "#/$defs/key"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4095,
+                "pattern": "^[^\\u0000]+$"
+              },
+              "offset_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1048576
               }
             }
           }

@@ -78,6 +78,7 @@
         "connection.observe",
         "connection.wait",
         "run.autopsy",
+        "run.diff",
         "run.apply",
         "run.discard"
       ]
@@ -2525,6 +2526,7 @@
             "connection.observe",
             "connection.wait",
             "run.autopsy",
+            "run.diff",
             "run.apply",
             "run.discard"
           ]
@@ -4048,6 +4050,142 @@
                     },
                     "decision": {
                       "const": "discarded"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "run.diff"
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "generation",
+                    "run_id",
+                    "path",
+                    "changes",
+                    "changes_truncated",
+                    "incomplete",
+                    "diff",
+                    "diff_truncated",
+                    "coverage"
+                  ],
+                  "properties": {
+                    "generation": {
+                      "$ref": "#/$defs/native/$defs/generation"
+                    },
+                    "run_id": {
+                      "$ref": "#/$defs/native/$defs/key"
+                    },
+                    "path": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "minLength": 1,
+                      "maxLength": 4095
+                    },
+                    "changes": {
+                      "type": "array",
+                      "maxItems": 256,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "path",
+                          "operation",
+                          "kind",
+                          "binary",
+                          "whiteout",
+                          "before_bytes",
+                          "after_bytes",
+                          "byte_delta"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4095
+                          },
+                          "operation": {
+                            "enum": [
+                              "added",
+                              "modified",
+                              "deleted"
+                            ]
+                          },
+                          "kind": {
+                            "enum": [
+                              "regular",
+                              "directory",
+                              "symlink",
+                              "non_regular"
+                            ]
+                          },
+                          "binary": {
+                            "type": "boolean"
+                          },
+                          "whiteout": {
+                            "type": "boolean"
+                          },
+                          "before_bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9223372036854775807
+                          },
+                          "after_bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9223372036854775807
+                          },
+                          "byte_delta": {
+                            "type": "integer",
+                            "minimum": -9223372036854775807,
+                            "maximum": 9223372036854775807
+                          }
+                        }
+                      }
+                    },
+                    "changes_truncated": {
+                      "type": "boolean"
+                    },
+                    "incomplete": {
+                      "type": "boolean"
+                    },
+                    "diff": {
+                      "type": "string"
+                    },
+                    "diff_truncated": {
+                      "type": "boolean"
+                    },
+                    "coverage": {
+                      "$ref": "#/$defs/coverage"
                     }
                   }
                 }

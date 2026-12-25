@@ -152,6 +152,7 @@ fn execute_call(
             | "run.signal"
             | "run.apply"
             | "run.discard"
+            | "run.diff"
             | "state.list"
             | "state.usage"
             | "state.prune"

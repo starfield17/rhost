@@ -163,7 +163,10 @@ MCP and request clients use `egress_via_local`, `egress_allow` and `wait_ms`.
 ```bash
 rhost run start gpu --cwd '~/work/project' --ephemeral --wait 30s --command 'make generate' --json
 rhost run poll gpu '<run-id>' --json
-# Review data.receipt, then choose one
+# Inspect staged overlay changes and unified diff hunks before deciding
+rhost run diff gpu '<run-id>' --max-bytes 8192 --json
+rhost run diff gpu '<run-id>' --path src/generated.rs --offset-bytes 0 --max-bytes 8192 --json
+# Review data.receipt and diff, then choose one
 rhost run discard gpu '<run-id>' --json
 rhost run apply gpu '<run-id>' --json
 ```
@@ -184,6 +187,20 @@ records content and mode differences at leader exit, up to 256 entries.
 Incomplete stages can only be discarded. The receipt remains historical
 after a decision. Decide before expired Run state is pruned.
 
+Before `apply` or `discard`, call `rhost run diff` (request `run.diff`, MCP
+`rhost_run` action `diff`) to inspect the retained overlay (`upper` vs `lower`)
+read-only without mutating the working directory or stage. It returns bounded
+structured `changes` (`added`, `modified`, `deleted`, entry `kind`, `binary`,
+`whiteout`, `before_bytes`, `after_bytes`, `byte_delta`; up to 256 entries)
+and bounded unified diff hunks in `data.diff` respecting `--max-bytes` (default
+8192, max 1048576). Use `--path <relpath>` to restrict to one relative file or
+directory subtree, and resume truncated diffs with `--offset-bytes <data.coverage.next>`
+(or execute `data.coverage.next_request`) while `data.coverage.more` is true.
+Non-ephemeral Runs and non-Linux hosts refuse with `UNSUPPORTED`; running or
+already finalized (`applied`/`discarded`) Runs refuse with `STATE_UNAVAILABLE`;
+offsets past the end refuse with `OUTPUT_RANGE_UNAVAILABLE`. Respects
+`--generation` and `--if-boot-id`.
+
 Use a small project on the same filesystem as the private Run state for
 atomic apply. The snapshot supports up to 4096 entries including the root,
 48 nested levels and 64 MiB of regular files. Use account-owned files and
@@ -192,8 +209,8 @@ no extended attributes, symlinks, hard-linked files or special files.
 Apply verifies both the staged tree and the original tree before exchanging
 directory names atomically. Drift returns `FILE_CONFLICT`. Quiesce writers
 during apply because the final check and exchange are distinct system calls.
-Existing open descriptors still refer to old inodes. MCP actions `apply` and
-`discard` take `run_id`, as do requests `run.apply` and `run.discard`.
+Existing open descriptors still refer to old inodes. MCP actions `diff`, `apply` and
+`discard` take `run_id`, as do requests `run.diff`, `run.apply` and `run.discard`.
 
 ## Lazy workspaces
 

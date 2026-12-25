@@ -138,6 +138,10 @@ impl Rule {
         Ok(())
     }
 
+    pub(crate) fn has_path_rules(&self) -> bool {
+        self.allow_paths.is_some() || !self.deny_paths.is_empty()
+    }
+
     pub(crate) fn check_path(&self, path: &str) -> Result<(), Error> {
         if self.allow_paths.is_none() && self.deny_paths.is_empty() {
             return Ok(());

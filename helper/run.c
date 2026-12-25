@@ -430,17 +430,35 @@ static int read_run(uint32_t kind, rh_state *s, const char *key, int directory, 
     return result;
 }
 
+static int valid_relpath(const char *path) {
+    size_t len = strlen(path);
+    if (!len)
+        return 1;
+    if (len > 4095 || path[0] == '/' || path[len - 1] == '/')
+        return 0;
+    const char *p = path;
+    while (*p) {
+        const char *slash = strchr(p, '/');
+        size_t seg = slash ? (size_t)(slash - p) : strlen(p);
+        if (!seg || (seg == 1 && p[0] == '.') || (seg == 2 && p[0] == '.' && p[1] == '.'))
+            return 0;
+        p = slash ? slash + 1 : p + seg;
+    }
+    return 1;
+}
+
 int rh_runs(uint32_t kind, rh_reader *r) {
     if (kind == 2 || kind == RH_LAZY)
         return submit(kind, r);
-    char *generation = NULL, *key = NULL;
+    char *generation = NULL, *key = NULL, *diff_path = NULL;
     uint32_t wait = 0, cap = 4096;
     uint64_t out = 0, err = 0, expiry;
     unsigned signal_tag = 0, which = 0, selection = 0;
     uint64_t tail = 0, until = UINT64_MAX;
     if (kind != 7 && kind != 8)
         generation = rh_read_text(r);
-    int keyed = kind == 3 || kind == 5 || kind == 9 || kind == 10 || (kind >= 19 && kind <= 22);
+    int keyed = kind == 3 || kind == 5 || kind == 9 || kind == 10 || (kind >= 19 && kind <= 22) ||
+                kind == RH_DIFF;
     if (keyed)
         key = rh_read_text(r);
     if (kind == 3) {
@@ -461,21 +479,33 @@ int rh_runs(uint32_t kind, rh_reader *r) {
     }
     if (kind == 5)
         signal_tag = rh_read_byte(r);
-    if (!rh_done(r) || ((kind != 7 && kind != 8) && !rh_generation(generation)) || (keyed && !rh_key(key, &expiry)) || wait > 300000 || (kind == 10 && (which < 1 || which > 2 || selection > 3 || cap < 4)) || !cap || cap > 1048576 || (kind == 5 && (signal_tag < 1 || signal_tag > 3))) {
+    if (kind == RH_DIFF) {
+        diff_path = rh_read_text(r);
+        out = rh_read_long(r);
+        cap = rh_read_int(r);
+    }
+    if (!rh_done(r) || ((kind != 7 && kind != 8) && !rh_generation(generation)) ||
+        (keyed && !rh_key(key, &expiry)) || wait > 300000 ||
+        (kind == 10 && (which < 1 || which > 2 || selection > 3 || cap < 4)) ||
+        (kind == RH_DIFF && (!diff_path || !valid_relpath(diff_path))) || !cap || cap > 1048576 ||
+        (kind == 5 && (signal_tag < 1 || signal_tag > 3))) {
         free(generation);
         free(key);
+        free(diff_path);
         return rh_refuse(kind, "PROTOCOL_ERROR", "invalid Run request");
     }
     const char *context = rh_context_error();
     if (context) {
         free(generation);
         free(key);
+        free(diff_path);
         return rh_refuse(kind, context, "boot guard refused operation");
     }
     rh_state s;
     if (!rh_state_open(&s, kind == 7)) {
         free(generation);
         free(key);
+        free(diff_path);
         return rh_refuse(kind, "STATE_UNAVAILABLE", "remote namespace is unavailable");
     }
     int result = 255;
@@ -516,6 +546,8 @@ int rh_runs(uint32_t kind, rh_reader *r) {
             result = read_run(kind, &s, key, directory, which, selection, out, tail, until, cap);
         else if (kind == 21 || kind == 22)
             result = rh_decide(kind, directory, key);
+        else if (kind == RH_DIFF)
+            result = rh_diff(kind, &s, key, directory, diff_path, out, cap);
         else if (kind == 20)
             result = rh_autopsy(kind, &s, key, directory);
         else if (kind == 19)
@@ -596,5 +628,6 @@ done:
     rh_state_close(&s);
     free(generation);
     free(key);
+    free(diff_path);
     return result;
 }

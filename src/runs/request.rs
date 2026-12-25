@@ -89,6 +89,21 @@ struct Poll {
 fn page() -> u32 {
     4096
 }
+fn diff_page() -> u32 {
+    8192
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Diff {
+    generation: String,
+    run_id: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    offset_bytes: u64,
+    #[serde(default = "diff_page")]
+    max_bytes: u32,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Signal {
@@ -104,6 +119,7 @@ pub struct Prepared {
     pub extended: bool,
     pub lazy: Option<String>,
     pub destination: Option<String>,
+    pub diff_max_bytes: Option<u32>,
 }
 fn invalid(message: &str) -> Error {
     Error::new("CONFIG_INVALID", message).with_recovery(crate::domain::Recovery::invalid())
@@ -141,12 +157,28 @@ pub fn key(value: &str) -> Result<u64, Error> {
     }
     Ok(seconds)
 }
+pub fn relpath(value: &str) -> Result<String, Error> {
+    if value.is_empty() || value.starts_with('/') || value.contains('\0') {
+        return Err(invalid("path must be a non-empty relative path"));
+    }
+    let trimmed = value.trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed.len() > 4095
+        || trimmed
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(invalid("invalid relative path filter"));
+    }
+    Ok(trimmed.to_owned())
+}
 pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Error> {
     let mut body = Writer::default();
     let mut wait_ms = 0;
     let mut extended = false;
     let mut lazy = None;
     let mut destination = None;
+    let mut diff_max_bytes = None;
     let (kind, _operation) = match operation {
         "metadata" => {
             let _: Empty = parse(params)?;
@@ -285,6 +317,25 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
                 operation,
             )
         }
+        "run.diff" => {
+            let p: Diff = parse(params)?;
+            generation(&p.generation)?;
+            key(&p.run_id)?;
+            if p.max_bytes == 0 || p.max_bytes > 1_048_576 {
+                return Err(invalid("invalid diff byte budget"));
+            }
+            let filter = match p.path.as_deref() {
+                Some(raw) => relpath(raw)?,
+                None => String::new(),
+            };
+            body.text(&p.generation)?;
+            body.text(&p.run_id)?;
+            body.text(&filter)?;
+            body.long(p.offset_bytes);
+            body.int(p.max_bytes);
+            diff_max_bytes = Some(p.max_bytes);
+            (26, "run.diff")
+        }
         "run.poll" => {
             let p: Poll = parse(params)?;
             generation(&p.generation)?;
@@ -347,5 +398,6 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         extended,
         lazy,
         destination,
+        diff_max_bytes,
     })
 }

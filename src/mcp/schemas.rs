@@ -98,7 +98,7 @@ pub(super) fn program() -> Value {
                 "required":["interpreter","script","login"],
                 "properties":{
                     "interpreter":{"type":"string","pattern":"^/[^\\u0000]+$"},
-                    "script":{"type":"string","minLength":1,"pattern":PATH},
+                    "script":{"$ref":"#/$defs/s"},
                     "login":{"type":"boolean"}
                 }
             }
@@ -117,6 +117,7 @@ pub(super) fn environment() -> Value {
 }
 pub(super) fn run() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
+    let n = json!({"$ref":"#/$defs/n"});
     let cursor = json!({"$ref":"#/$defs/c"});
     let mut schema = object(
         vec![
@@ -131,8 +132,8 @@ pub(super) fn run() -> Value {
             (
                 "action",
                 choice(&[
-                    "start", "matrix", "wait", "watch", "read", "search", "autopsy", "signal",
-                    "apply", "discard", "list",
+                    "start", "matrix", "wait", "watch", "read", "search", "autopsy", "diff",
+                    "signal", "apply", "discard", "list",
                 ]),
             ),
             ("generation", json!({"type":"string","pattern":GENERATION})),
@@ -147,7 +148,9 @@ pub(super) fn run() -> Value {
             ("lazy", s.clone()),
             ("ephemeral", boolean()),
             ("egress_via_local", boolean()),
-            ("egress_allow", s),
+            ("egress_allow", s.clone()),
+            ("path", s),
+            ("offset_bytes", n.clone()),
             ("containment", choice(&["pgid", "cgroup"])),
             (
                 "idempotency_tag",
@@ -155,14 +158,14 @@ pub(super) fn run() -> Value {
             ),
             ("ttl_s", int(60, 86_400)),
             ("run_id", json!({"$ref":"#/$defs/k"})),
-            ("timeout_ms", int(0, 18_446_744_073_709_551_615)),
+            ("timeout_ms", n.clone()),
             ("stdout_since", cursor.clone()),
             ("stderr_since", cursor),
             ("max_bytes", int(1, 1_048_576)),
             ("stream", choice(&["stdout", "stderr"])),
-            ("since", int_min(0)),
-            ("tail", int_min(0)),
-            ("until", int_min(0)),
+            ("since", n.clone()),
+            ("tail", n.clone()),
+            ("until", n),
             ("format", choice(&["text", "base64"])),
             (
                 "pattern",
@@ -184,10 +187,12 @@ pub(super) fn run() -> Value {
     schema["$defs"] = json!({
         "s": nonempty(),
         "k": {"type":"string","pattern":KEY},
-        "c": {"oneOf":[int_min(0), {"const":"last"}]}
+        "n": int_min(0),
+        "c": {"oneOf":[{"$ref":"#/$defs/n"}, {"const":"last"}]}
     });
     schema["allOf"] = json!([
-        {"if":{"properties":{"action":{"enum":["autopsy","apply","discard"]}}},"then":{"required":["run_id"]}},
+        {"if":{"properties":{"action":{"enum":["autopsy","diff","apply","discard"]}}},"then":{"required":["run_id"]}},
+        {"if":{"properties":{"action":{"const":"diff"}}},"else":{"properties":{"path":false,"offset_bytes":false}}},
         {"if":{"properties":{"action":{"const":"start"}}},"else":{"properties":{"lazy":false,"egress_allow":false,"egress_via_local":false,"ephemeral":false}}},
         {"if":{"required":["egress_via_local"],"properties":{"egress_via_local":{"const":true}}},"then":{"required":["egress_allow","wait_ms"],"properties":{"wait_ms":{"minimum":1}}},"else":{"properties":{"egress_allow":false}}},
         {"if":{"required":["lazy"]},"then":{"required":["wait_ms","program"],"properties":{"wait_ms":{"minimum":1},"tree":false,"cwd":false,"subdir":false,"ephemeral":{"const":false},"egress_via_local":{"const":false},"containment":{"const":"pgid"}}}},
