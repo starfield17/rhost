@@ -337,5 +337,16 @@ exec "$@""#,
         "{unavail_env}"
     );
     assert!(validator.is_valid(&unavail_env), "{unavail_env}");
+    for malformed in [
+        "not-a-uuid",
+        "a1b2c3d4-e5f6-4789-abcd-ef012345678z",
+        "a1b2c3d-4e5f6-4789-abcd-ef0123456789",
+        "a1b2c3d4-e5f6-4789-abcd-ef012345678",
+    ] {
+        h.stub("sysctl", &format!("echo '{malformed}'"))?;
+        let (output, value) = req(lower, "printf must-not-run")?;
+        assert_eq!(output.status, 255);
+        assert_eq!(value["error"]["code"], "CONTEXT_UNAVAILABLE", "{value}");
+    }
     Ok(())
 }
