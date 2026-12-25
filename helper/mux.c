@@ -69,7 +69,7 @@ static int unfinished(const worker * w) {
 /* One read per ready descriptor. Return 0 on EOF, -1 on error, 1 otherwise. */
 static int receive(int fd, frame * f) {
     int header = f->at < RH_MUX_HEADER;
-    unsigned char *next = header ? f->header + f->at : f->body + f->at - RH_MUX_HEADER;
+    unsigned char *next = header ? f->header + f->at : f->body + (f->at - RH_MUX_HEADER);
     size_t left = header ? RH_MUX_HEADER - f->at : RH_MUX_HEADER + f->size - f->at;
     ssize_t n = read(fd, next, left);
     if (n == 0)
@@ -195,7 +195,8 @@ static int dispatch(int tun_in, frame * input, worker workers[SLOTS], unsigned s
 /* Only the session parent writes SSH stdout. A partially written frame owns it
  * until complete, while stdin and other worker pipes remain observable. */
 static int write_frame(int fd, const frame * f, size_t *sent) {
-    const unsigned char *next = *sent < RH_MUX_HEADER ? f->header + *sent : f->body + *sent - RH_MUX_HEADER;
+    const unsigned char *next =
+        *sent < RH_MUX_HEADER ? f->header + *sent : f->body + (*sent - RH_MUX_HEADER);
     size_t left = (*sent < RH_MUX_HEADER ? RH_MUX_HEADER : RH_MUX_HEADER + f->size) - *sent;
     ssize_t n = write(fd, next, left);
     if (n < 0)
@@ -437,7 +438,7 @@ int rh_mux(void) {
                 tun_sent = 0;
             }
         }
-        if (fds[WORKERS + 2].revents) {
+        if (workers[TUNNEL].fd >= 0 && fds[WORKERS + 2].revents) {
             int result = receive(workers[TUNNEL].fd, &workers[TUNNEL].reply);
             if (result <= 0) {
                 /* Unexpected loss of the private tunnel must end observation. */

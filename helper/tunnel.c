@@ -206,7 +206,7 @@ static int handle_open(tun_conn conns[TUN_MAX], byte_buf *out, uint64_t id, cons
 
 static int recv_frame(int fd, rx_frame *f) {
     int header = f->at < RH_MUX_HEADER;
-    unsigned char *next = header ? f->header + f->at : f->body + f->at - RH_MUX_HEADER;
+    unsigned char *next = header ? f->header + f->at : f->body + (f->at - RH_MUX_HEADER);
     size_t left = header ? RH_MUX_HEADER - f->at : RH_MUX_HEADER + f->size - f->at;
     ssize_t n = read(fd, next, left);
     if (n == 0)
