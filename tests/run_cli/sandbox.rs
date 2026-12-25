@@ -81,7 +81,7 @@ fn network_none_isolates_host_loopback_and_bridges_egress_via_local()
         assert!(!marker.exists(), "command must never execute on refusal");
         drop(stop);
         assert!(server.join().is_ok());
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
