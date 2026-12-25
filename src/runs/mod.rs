@@ -5,8 +5,12 @@ pub mod command;
 mod dto;
 #[cfg(test)]
 mod dto_tests;
+mod ere;
 mod follow;
 mod logs;
+mod matcher;
+#[cfg(test)]
+mod matcher_tests;
 mod request;
 #[cfg(test)]
 mod request_tests;
@@ -54,9 +58,95 @@ pub(crate) fn execute_params(
         boot_guard,
         pool,
     };
+    if operation == "run.start"
+        && let Some(start_match) = extract_start_match(&target, params)?
+    {
+        let local_pool = crate::helper::mux::Pool::default();
+        let active_pool = pool.unwrap_or(&local_pool);
+        let pooled_target = Target {
+            pool: Some(active_pool),
+            ..target
+        };
+        let started = assist::execute(
+            &pooled_target,
+            "run.start",
+            &start_match.submit_params,
+            |resolved| execute_explicit(&pooled_target, "run.start", resolved),
+        )?;
+        let generation = started["run"]["generation"]
+            .as_str()
+            .ok_or_else(|| crate::helper::codec::protocol("missing Run generation"))?;
+        let run_id = started["run"]["run_id"]
+            .as_str()
+            .ok_or_else(|| crate::helper::codec::protocol("missing Run id"))?;
+        return wait::wait_for_start_match(
+            &pooled_target,
+            active_pool,
+            wait::StartWait {
+                generation,
+                run_id,
+                wait_ms: start_match.wait_ms,
+                spec: &start_match.spec,
+                ephemeral: start_match.ephemeral,
+                initial_receipt: started.get("receipt").cloned(),
+            },
+        );
+    }
     assist::execute(&target, operation, params, |resolved| {
         execute_explicit(&target, operation, resolved)
     })
+}
+
+struct StartMatch {
+    submit_params: String,
+    wait_ms: u32,
+    spec: matcher::MatchSpec,
+    ephemeral: bool,
+}
+
+fn extract_start_match(target: &Target<'_>, raw: &str) -> Result<Option<StartMatch>, Error> {
+    let mut fields = assist::start_fields(raw)?;
+    if !fields.contains_key("until_match")
+        && !fields.contains_key("match_mode")
+        && !fields.contains_key("match_stream")
+    {
+        return Ok(None);
+    }
+    assist::validate_start(target, raw)?;
+    let pattern: String = fields
+        .remove("until_match")
+        .ok_or_else(|| matcher::usage("match_mode and match_stream require until_match"))
+        .and_then(|v| serde_json::from_str(v.get()).map_err(|e| matcher::usage(e.to_string())))?;
+    let mode: Option<String> = fields
+        .remove("match_mode")
+        .map(|v| serde_json::from_str(v.get()).map_err(|e| matcher::usage(e.to_string())))
+        .transpose()?;
+    let stream: Option<String> = fields
+        .remove("match_stream")
+        .map(|v| serde_json::from_str(v.get()).map_err(|e| matcher::usage(e.to_string())))
+        .transpose()?;
+    let wait_ms: u32 = fields
+        .get("wait_ms")
+        .map(|v| serde_json::from_str(v.get()).map_err(|e| matcher::usage(e.to_string())))
+        .transpose()?
+        .unwrap_or(0);
+    let ephemeral: bool = fields
+        .get("ephemeral")
+        .map(|v| serde_json::from_str(v.get()).map_err(|e| matcher::usage(e.to_string())))
+        .transpose()?
+        .unwrap_or(false);
+    let spec = matcher::MatchSpec::parse(&pattern, mode.as_deref(), stream.as_deref())?;
+    let zero = serde_json::value::to_raw_value(&0u32)
+        .map_err(|e| crate::helper::codec::protocol(&e.to_string()))?;
+    fields.insert("wait_ms".to_owned(), zero);
+    let submit_params = serde_json::to_string(&fields)
+        .map_err(|e| crate::helper::codec::protocol(&e.to_string()))?;
+    Ok(Some(StartMatch {
+        submit_params,
+        wait_ms,
+        spec,
+        ephemeral,
+    }))
 }
 
 pub(crate) struct Target<'a> {

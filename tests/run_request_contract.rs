@@ -208,3 +208,56 @@ fn run_diff_request_bounds_and_path_filter_are_validated() {
     missing_id["params"] = json!({});
     assert!(!schema.is_valid(&missing_id));
 }
+
+#[test]
+fn until_match_requires_positive_wait_and_valid_options() {
+    let schema = validator();
+    let key = format!("2000000000-{}", "b".repeat(64));
+
+    let mut wait = json!({
+        "schema_version": 9,
+        "operation": "run.wait",
+        "host": "gpu",
+        "params": {
+            "run_id": key,
+            "timeout_ms": 5000,
+            "until_match": "READY",
+            "match_mode": "regex",
+            "match_stream": "stderr",
+            "from_offset": "last"
+        }
+    });
+    assert!(schema.is_valid(&wait));
+
+    // Zero timeout with until_match is refused.
+    wait["params"]["timeout_ms"] = json!(0);
+    assert!(!schema.is_valid(&wait));
+    wait["params"]["timeout_ms"] = json!(5000);
+
+    // from_offset conflicts with stdout_since/stderr_since.
+    wait["params"]["stdout_since"] = json!(0);
+    assert!(!schema.is_valid(&wait));
+    wait["params"]
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("params"))
+        .remove("stdout_since");
+
+    // match_mode/match_stream/from_offset require until_match.
+    wait["params"]
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("params"))
+        .remove("until_match");
+    assert!(!schema.is_valid(&wait));
+
+    // run.start with until_match requires positive wait_ms and excludes lazy/egress.
+    let mut doc = start();
+    doc["params"]["until_match"] = json!("READY");
+    assert!(!schema.is_valid(&doc));
+    doc["params"]["wait_ms"] = json!(0);
+    assert!(!schema.is_valid(&doc));
+    doc["params"]["wait_ms"] = json!(5000);
+    assert!(schema.is_valid(&doc));
+    doc["params"]["egress_via_local"] = json!(true);
+    doc["params"]["egress_allow"] = json!("example.org:443");
+    assert!(!schema.is_valid(&doc));
+}

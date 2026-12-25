@@ -141,3 +141,60 @@ fn each_operation_owns_its_success_and_failure_payload() {
         assert!(schema.is_valid(&result));
     }
 }
+
+#[test]
+fn wait_match_evidence_is_closed_and_consistent_with_matched_flag() {
+    let schema = validator();
+    let stream = json!({"observed_bytes": 20, "retained_bytes": 20, "open": true, "incomplete": false, "unavailable_after": 0, "from": 0, "next": 20, "content_base64": ""});
+    let mut wait = json!({
+        "schema_version": 9,
+        "operation": "run.wait",
+        "ok": true,
+        "host": "gpu",
+        "error": null,
+        "data": {
+            "run": {
+                "generation": "a".repeat(32),
+                "run_id": format!("2000000000-{}", "b".repeat(64)),
+                "status": "running",
+                "containment": "pgid",
+                "containment_populated": null
+            },
+            "stdout": stream,
+            "stderr": stream,
+            "match": {
+                "matched": true,
+                "pattern": "READY",
+                "mode": "fixed",
+                "stream": "stdout",
+                "offset": 7,
+                "next": 20,
+                "line": "server READY on :8080",
+                "truncated": false
+            }
+        }
+    });
+    assert!(schema.is_valid(&wait), "{wait}");
+
+    // matched:true forbids null stream/offset/next/line.
+    let mut bad = wait.clone();
+    bad["data"]["match"]["stream"] = Value::Null;
+    assert!(!schema.is_valid(&bad));
+
+    // matched:false requires null stream/offset/next/line and truncated:false.
+    wait["data"]["match"] = json!({
+        "matched": false,
+        "pattern": "READY",
+        "mode": "fixed",
+        "stream": null,
+        "offset": null,
+        "next": null,
+        "line": null,
+        "truncated": false
+    });
+    assert!(schema.is_valid(&wait), "{wait}");
+
+    let mut bad_unmatched = wait.clone();
+    bad_unmatched["data"]["match"]["line"] = json!("unexpected");
+    assert!(!schema.is_valid(&bad_unmatched));
+}

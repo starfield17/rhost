@@ -110,6 +110,9 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                     "egress_via_local",
                     "egress_allow",
                     "wait_ms",
+                    "until_match",
+                    "match_mode",
+                    "match_stream",
                     "deadline_ms",
                     "containment",
                     "idempotency_tag",
@@ -127,7 +130,11 @@ fn run(fields: &mut Fields) -> Result<Routed, String> {
                     "timeout_ms",
                     "stdout_since",
                     "stderr_since",
+                    "from_offset",
                     "max_bytes",
+                    "until_match",
+                    "match_mode",
+                    "match_stream",
                 ],
             );
             "run.wait"
