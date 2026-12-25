@@ -4435,6 +4435,9 @@
             "stale": {
               "const": false
             },
+            "match": {
+              "$ref": "#/$defs/native/$defs/wait_match"
+            },
             "receipt": {
               "type": "object",
               "additionalProperties": false,
@@ -5714,6 +5717,114 @@
             ]
           }
         },
+        "wait_match": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "matched",
+            "pattern",
+            "mode",
+            "stream",
+            "offset",
+            "next",
+            "line",
+            "truncated"
+          ],
+          "properties": {
+            "matched": {
+              "type": "boolean"
+            },
+            "pattern": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "mode": {
+              "enum": [
+                "fixed",
+                "regex"
+              ]
+            },
+            "stream": {
+              "enum": [
+                "stdout",
+                "stderr",
+                null
+              ]
+            },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709552000
+            },
+            "next": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709552000
+            },
+            "line": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 1024
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "if": {
+            "properties": {
+              "matched": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "stream": {
+                "enum": [
+                  "stdout",
+                  "stderr"
+                ]
+              },
+              "offset": {
+                "type": "integer"
+              },
+              "next": {
+                "type": "integer"
+              },
+              "line": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "stream": {
+                "type": "null"
+              },
+              "offset": {
+                "type": "null"
+              },
+              "next": {
+                "type": "null"
+              },
+              "line": {
+                "type": "null"
+              },
+              "truncated": {
+                "const": false
+              }
+            }
+          }
+        },
         "wait": {
           "type": "object",
           "additionalProperties": false,
@@ -5726,6 +5837,9 @@
             },
             "stderr": {
               "$ref": "#/$defs/native/$defs/follow_stream"
+            },
+            "match": {
+              "$ref": "#/$defs/native/$defs/wait_match"
             }
           },
           "required": [

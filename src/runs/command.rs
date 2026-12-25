@@ -36,6 +36,22 @@ pub static FLAGS: &[FlagSpec] = &[
     FlagSpec::value("ttl", true, "caller key lifetime; default 1h"),
     FlagSpec::value("timeout", true, "local Run observation timeout"),
     FlagSpec::long("stream", "write raw Run bytes to stdout and stderr"),
+    FlagSpec::value(
+        "until-match",
+        true,
+        "return when Run output matches pattern",
+    ),
+    FlagSpec::long(
+        "match-regex",
+        "interpret --until-match as a POSIX ERE regex",
+    ),
+    FlagSpec::value("match-mode", true, "fixed (default) or regex"),
+    FlagSpec::value("match-stream", true, "stdout, stderr, or both (default)"),
+    FlagSpec::value(
+        "from-offset",
+        true,
+        "starting byte offset or last for --until-match",
+    ),
     FlagSpec::value("cwd", true, "remote working directory; default ~"),
     FlagSpec::value("command", true, "exact shell program"),
     FlagSpec::value("argv-json", true, "JSON array of literal command arguments"),
@@ -121,6 +137,10 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "inherit-env",
             "env",
             "wait",
+            "until-match",
+            "match-regex",
+            "match-mode",
+            "match-stream",
             "deadline",
             "containment",
         ],
@@ -139,6 +159,11 @@ fn allowed(group: &str, leaf: Option<&str>) -> &'static [&'static str] {
             "if-boot-id",
             "timeout",
             "stream",
+            "until-match",
+            "match-regex",
+            "match-mode",
+            "match-stream",
+            "from-offset",
             "stdout-since",
             "stderr-since",
             "max-bytes",
@@ -321,6 +346,7 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                     params["program"] = program;
                     params["environment"] = environment;
                     params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
+                    apply_match_flags(&p, &mut params, false)?;
                     if let Some(mode) = p.value("containment") {
                         params["containment"] = json!(mode);
                     }
@@ -337,8 +363,11 @@ pub fn parse(group: &str, argv: &[String], json: bool) -> Invocation {
                         if let Some(timeout) = p.value("timeout") {
                             params["timeout_ms"] = json!(milliseconds(Some(timeout))?);
                         }
-                        if leaf == "wait" && p.bool_flag("stream") {
-                            params["max_bytes"] = json!(4096);
+                        if leaf == "wait" {
+                            if p.bool_flag("stream") {
+                                params["max_bytes"] = json!(4096);
+                            }
+                            apply_match_flags(&p, &mut params, true)?;
                         }
                         if p.value("wait").is_some() {
                             params["wait_ms"] = json!(milliseconds(p.value("wait"))?);
@@ -462,6 +491,40 @@ fn program(p: &crate::cli::Parsed) -> Result<(Value, Value), String> {
     }
 
     Ok((program, json!({"inherit":true,"values":env})))
+}
+
+fn apply_match_flags(
+    p: &crate::cli::Parsed,
+    params: &mut Value,
+    allow_offset: bool,
+) -> Result<(), String> {
+    if let Some(pattern) = p.value("until-match") {
+        params["until_match"] = json!(pattern);
+    }
+    let regex_flag = p.bool_flag("match-regex");
+    match (regex_flag, p.value("match-mode")) {
+        (true, Some(mode)) if mode != "regex" => {
+            return Err("--match-regex conflicts with --match-mode".into());
+        }
+        (true, _) => {
+            params["match_mode"] = json!("regex");
+        }
+        (false, Some(mode)) => {
+            params["match_mode"] = json!(mode);
+        }
+        (false, None) => {}
+    }
+    if let Some(stream) = p.value("match-stream") {
+        params["match_stream"] = json!(stream);
+    }
+    if allow_offset && let Some(offset) = p.value("from-offset") {
+        params["from_offset"] = if offset == "last" {
+            json!("last")
+        } else {
+            json!(offset.parse::<u64>().map_err(|_| "invalid integer")?)
+        };
+    }
+    Ok(())
 }
 
 mod matrix;

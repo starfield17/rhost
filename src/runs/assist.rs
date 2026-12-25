@@ -66,6 +66,37 @@ impl Start {
         {
             return Err(invalid("lazy supplies the working directory"));
         }
+        let until_match: Option<String> = get(fields, "until_match")?;
+        let match_mode: Option<String> = get(fields, "match_mode")?;
+        let match_stream: Option<String> = get(fields, "match_stream")?;
+        if until_match.is_none() && (match_mode.is_some() || match_stream.is_some()) {
+            return Err(super::matcher::usage(
+                "match_mode and match_stream require until_match",
+            ));
+        }
+        if let Some(pattern) = until_match.as_deref() {
+            let wait_ms = get::<u32>(fields, "wait_ms")?.unwrap_or(0);
+            if wait_ms == 0 {
+                return Err(super::matcher::usage(
+                    "until_match requires a positive wait_ms on run.start",
+                ));
+            }
+            if fields.contains_key("lazy")
+                || get::<bool>(fields, "egress_via_local")?.unwrap_or(false)
+            {
+                return Err(super::matcher::usage(
+                    "until_match cannot be combined with lazy or egress_via_local",
+                ));
+            }
+            super::matcher::MatchSpec::parse(
+                pattern,
+                match_mode.as_deref(),
+                match_stream.as_deref(),
+            )?;
+        }
+        fields.remove("until_match");
+        fields.remove("match_mode");
+        fields.remove("match_stream");
         let tag: Option<String> = get(fields, "idempotency_tag")?;
         let ttl = get(fields, "ttl_s")?.unwrap_or(3600);
         if tag
@@ -222,9 +253,43 @@ fn refresh(target: &Target<'_>, op: &str, start: bool) -> Result<HostMeta, Error
     Ok(caller::observe_host(target.host, &data))
 }
 
-fn resolve_cursors(host: &str, fields: &mut Fields) -> Result<(), Error> {
+fn resolve_cursors(host: &str, op: &str, fields: &mut Fields) -> Result<(), Error> {
     let id = get::<String>(fields, "run_id")?.ok_or_else(|| invalid("run_id is required"))?;
     let cursor = caller::run_cursor(host, &id);
+    if op == "run.wait" && fields.contains_key("from_offset") {
+        if !fields.contains_key("until_match") {
+            return Err(super::matcher::usage("from_offset requires until_match"));
+        }
+        if fields.contains_key("stdout_since") || fields.contains_key("stderr_since") {
+            return Err(super::matcher::usage(
+                "from_offset conflicts with stdout_since and stderr_since",
+            ));
+        }
+        let stream = match get::<String>(fields, "match_stream")? {
+            Some(raw) => super::matcher::MatchStream::parse(&raw)?,
+            None => super::matcher::MatchStream::Both,
+        };
+        let raw = fields
+            .remove("from_offset")
+            .ok_or_else(|| invalid("missing from_offset"))?;
+        if serde_json::from_str::<String>(raw.get()).ok().as_deref() == Some("last") {
+            if stream.includes(1) {
+                set(fields, "stdout_since", cursor.stdout_next)?;
+            }
+            if stream.includes(2) {
+                set(fields, "stderr_since", cursor.stderr_next)?;
+            }
+        } else {
+            let offset: u64 = serde_json::from_str(raw.get())
+                .map_err(|_| super::matcher::usage("from_offset must be an integer or last"))?;
+            if stream.includes(1) {
+                set(fields, "stdout_since", offset)?;
+            }
+            if stream.includes(2) {
+                set(fields, "stderr_since", offset)?;
+            }
+        }
+    }
     for (key, offset) in [
         ("stdout_since", cursor.stdout_next),
         ("stderr_since", cursor.stderr_next),
@@ -279,7 +344,7 @@ pub(super) fn execute(
         None
     };
     if matches!(op, "run.watch" | "run.wait") {
-        resolve_cursors(target.host, &mut fields)?;
+        resolve_cursors(target.host, op, &mut fields)?;
     }
     let validation = serialize(&fields)?;
     match op {

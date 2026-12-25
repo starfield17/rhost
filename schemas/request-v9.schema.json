@@ -1787,6 +1787,15 @@
           "minLength": 1,
           "pattern": "^[^\\u0000]+$",
           "description": "Local directory for a waited Linux FUSE workspace. Disconnect or wait expiry ends the lease."
+        },
+        "until_match": {
+          "$ref": "#/$defs/match_pattern"
+        },
+        "match_mode": {
+          "$ref": "#/$defs/match_mode"
+        },
+        "match_stream": {
+          "$ref": "#/$defs/match_stream"
         }
       },
       "allOf": [
@@ -1885,6 +1894,37 @@
               },
               "containment": {
                 "const": "pgid"
+              }
+            }
+          }
+        },
+        {
+          "dependentRequired": {
+            "match_mode": [
+              "until_match"
+            ],
+            "match_stream": [
+              "until_match"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "until_match"
+            ]
+          },
+          "then": {
+            "required": [
+              "wait_ms"
+            ],
+            "properties": {
+              "wait_ms": {
+                "minimum": 1
+              },
+              "lazy": false,
+              "egress_via_local": {
+                "const": false
               }
             }
           }
@@ -2794,6 +2834,27 @@
         }
       ]
     },
+    "match_pattern": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "match_mode": {
+      "enum": [
+        "fixed",
+        "regex"
+      ],
+      "default": "fixed"
+    },
+    "match_stream": {
+      "enum": [
+        "stdout",
+        "stderr",
+        "both"
+      ],
+      "default": "both"
+    },
     "wait_run": {
       "type": "object",
       "additionalProperties": false,
@@ -2822,8 +2883,62 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1048576
+        },
+        "until_match": {
+          "$ref": "#/$defs/match_pattern"
+        },
+        "match_mode": {
+          "$ref": "#/$defs/match_mode"
+        },
+        "match_stream": {
+          "$ref": "#/$defs/match_stream"
+        },
+        "from_offset": {
+          "$ref": "#/$defs/cursor"
         }
-      }
+      },
+      "allOf": [
+        {
+          "dependentRequired": {
+            "match_mode": [
+              "until_match"
+            ],
+            "match_stream": [
+              "until_match"
+            ],
+            "from_offset": [
+              "until_match"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "until_match"
+            ]
+          },
+          "then": {
+            "properties": {
+              "timeout_ms": {
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "from_offset"
+            ]
+          },
+          "then": {
+            "properties": {
+              "stdout_since": false,
+              "stderr_since": false
+            }
+          }
+        }
+      ]
     },
     "run_state_page": {
       "type": "object",

@@ -50,6 +50,7 @@ mod session;
 mod support;
 mod transport;
 mod tunnel;
+mod wait_match;
 
 use support::{Harness, envelope, operation, run, want_code};
 

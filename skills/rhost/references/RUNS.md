@@ -20,6 +20,24 @@ rhost run wait gpu '<run-id>' --timeout 10m --stream
 - Reusing an active `--tag` with a different command/payload fails locally with `RUN_CONFLICT` before opening SSH.
 - Need to detach immediately and check later? `run start` already defaults to `--wait 0` and returns the `run_id` right away.
 
+## Streaming condition wakeup (`--until-match`)
+
+Wait for a readiness log line without killing or interrupting the detached remote Run:
+
+```bash
+# Start a server and wake as soon as stdout or stderr matches a literal pattern
+rhost run start gpu --wait 30s --until-match 'READY' --command 'python3 -m http.server 8080' --json
+
+# Or wait on an existing Run with a POSIX ERE regex on stderr, resuming after a prior cursor
+rhost run wait gpu '<run-id>' --timeout 60s --until-match 'listening on :[0-9]{4}' \
+  --match-regex --match-stream stderr --from-offset last --json
+```
+
+- **Flags & JSON/MCP fields**: `--until-match <pattern>` (`until_match`, 1–4096 bytes, no CR/LF/NUL), `--match-mode fixed|regex` (`match_mode`, default `fixed`; CLI shorthand `--match-regex`), `--match-stream stdout|stderr|both` (`match_stream`, default `both`), and on `run wait`, `--from-offset <bytes|last>` (`from_offset`, mutually exclusive with `--stdout-since`/`--stderr-since`) or existing `--stdout-since`/`--stderr-since` cursors.
+- **On match**: returns immediately (`ok: true`, CLI exit `0`) while the remote Run stays alive, with `data.match` (`matched: true`, `pattern`, `mode`, `stream`, raw byte `offset`, `next` cursor right after the matched line, bounded `line` up to 1024 bytes, `truncated`) and advances `data.<stream>.next` and the caller ledger to `match.next` so subsequent `last` waits continue strictly after the matched line.
+- **Exit or timeout before match**: if the Run finishes before matching, returns `ok: true` with `data.match.matched: false` and terminal status/exit code; if `run wait --timeout` expires while still running, returns `ok: false` (`REMOTE_COMMAND_TIMEOUT`, exit `124`) with the latest running snapshot, `data.match.matched: false`, and preserved `next` cursors; if `run start --wait` expires while still running, returns `ok: true` with `run.status: "running"`, `data.match.matched: false`, and preserved cursors.
+- **Pre-SSH refusals (`USAGE_ERROR`)**: invalid POSIX ERE regex, empty pattern, `--until-match` on a non-waited `run start` (`wait_ms: 0` or omitted `--wait`), `run wait --timeout 0`, modifier flags without `--until-match`, or combining `until_match` with `lazy`/`egress_via_local`.
+
 ## Observing, reading, searching, and signaling
 
 ### Watch without downloading full logs

@@ -100,6 +100,9 @@ pub fn run(
 
 fn wait_status(value: &serde_json::Value, interrupt: &crate::signals::Interrupt) -> u8 {
     if value["ok"] == true {
+        if value["data"]["match"]["matched"] == true {
+            return 0;
+        }
         let completion = &value["data"]["run"]["completion"];
         if let Some(code) = completion["exit_code"].as_u64() {
             return code as u8;
