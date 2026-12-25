@@ -53,7 +53,7 @@ pub(super) fn output(operations: &[&str]) -> Value {
         "additionalProperties":false,
         "required":["schema_version","operation","ok","data","error"],
         "properties":{
-            "schema_version":{"const":9},
+            "schema_version":{"const":crate::SCHEMA_VERSION},
             "operation":{"enum":operations},
             "ok":{},
             "host":{"type":["string","null"]},

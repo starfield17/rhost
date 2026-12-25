@@ -27,7 +27,7 @@ it names.
 | `device/` | deterministic tree snapshots, remote publication, anchored transfers and matrix coordination |
 | `transport/` | the OpenSSH child, the wrapper protocol, the process loop |
 | `remote/` | the one submit-a-program path and the `Error` taxonomy |
-| `wire/` | the schema-v9 envelope, delivery, and the shared execution DTO |
+| `wire/` | the schema-v10 envelope, delivery, and the shared execution DTO |
 | `cli/` | flag tables, the argv scanner, `Sink`/`Failure` — capability-agnostic |
 | `dispatch/` | the whole-argv grammar, the subcommand inventory, help prose, routing |
 | `audit/` | the local JSON Lines trail, its command, and the shared `Timer` |

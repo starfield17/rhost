@@ -222,7 +222,7 @@ pub(crate) fn execute_guarded(
 
 pub(crate) fn envelope(host: &str, data: Value) -> crate::wire::Envelope<Value> {
     crate::wire::Envelope {
-        schema_version: 9,
+        schema_version: crate::SCHEMA_VERSION,
         operation: "host.brief",
         ok: true,
         host: Some(host.into()),

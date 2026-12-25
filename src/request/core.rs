@@ -121,7 +121,7 @@ pub(super) fn execute(
                 }
             }
             Ok(
-                serde_json::json!({"operation":operation,"schema_version":9,"ok":true,"host":host,"data":data,"error":null}),
+                serde_json::json!({"operation":operation,"schema_version":crate::SCHEMA_VERSION,"ok":true,"host":host,"data":data,"error":null}),
             )
         }
         "host.brief" => {

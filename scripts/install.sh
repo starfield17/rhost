@@ -86,11 +86,15 @@ def active_standalone_rhost():
     except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
         return None
     if (result.returncode == 0 and isinstance(answer, dict) and
-            answer.get("schema_version") in (2, 3) and
             answer.get("operation") == "version" and answer.get("ok") is True and
             isinstance(answer.get("data"), dict) and
             isinstance(answer["data"].get("version"), str)):
-        return path
+        # Recognize the previous release during upgrade and the current one
+        # during reinstall. Modern binaries report the generation twice.
+        generation = answer.get("schema_version")
+        if generation in (2, 3) or (
+                generation in (9, 10) and answer["data"].get("schema_version") == generation):
+            return path
     return None
 
 

@@ -6,10 +6,10 @@
 [![Release](https://img.shields.io/github/v/release/starfield17/rhost)](https://github.com/starfield17/rhost/releases/latest)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-315276.svg)](LICENSE)
 
-`rhost` gives coding agents (Claude Code, Codex, or any stdio MCP client) and CLI scripts local-like execution semantics over your existing OpenSSH setup: foreground commands, recoverable background Runs, compare-and-swap file edits with rollback, and persistent `tmux` sessions—backed by one capability layer (`CLI`, schema-v9 `JSON`, and stdio `MCP`), with zero remote daemon and zero remote Python.
+`rhost` gives coding agents (Claude Code, Codex, or any stdio MCP client) and CLI scripts local-like execution semantics over your existing OpenSSH setup: foreground commands, recoverable background Runs, compare-and-swap file edits with rollback, and persistent `tmux` sessions—backed by one capability layer (`CLI`, schema-v10 `JSON`, and stdio `MCP`), with zero remote daemon and zero remote Python.
 
 ```text
-Claude Code / Codex / CLI / JSON (schema v9)
+Claude Code / Codex / CLI / JSON (schema v10)
   -> local OpenSSH (~/.ssh/config, ssh-agent, host keys, ControlMaster)
      -> standalone C99 remote helper / tmux (recoverable Runs, CAS files, PTYs)
 ```
@@ -86,11 +86,11 @@ rhost pull gpu output.json ./output.json --at demo
 rhost exec gpu --cwd '~/work/project' --command 'uname -a'
 ```
 
-Single closed JSON requests (`schema_version: 9`, matching MCP `structuredContent`) work via stdin:
+Single closed JSON requests (`schema_version: 10`, matching MCP `structuredContent`) work via stdin:
 
 ```bash
 rhost request --from - <<'EOF'
-{"schema_version":9,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
+{"schema_version":10,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 EOF
 ```
 
@@ -107,7 +107,7 @@ EOF
 
 - **Diagnosis vs. preparation**: `rhost doctor` probes shell tools and resolved `command -v` paths (`ok:true` means the probe completed; inspect `capabilities`). Native `fs.*` and `run.*` prepare the C99 helper automatically; `rhost helper prepare` returns `generation`, `remote_time_unix`, and helper identity explicitly (`rhost helper status` reads an existing namespace without creating one).
 - On Linux, `exec` and `doctor` require `/bin/sh`, `bash`, `ps`, `base64`, and either `setsid` or Perl with `POSIX::setsid`. `session` requires `bash`, `tmux`, `flock` (`session attach` is refused with `USAGE_ERROR`); resumable/checksum transfers require `rsync`; native `fs.*` and `run.*` require only POSIX `sh` utilities to bootstrap the C99 helper (no remote Python or `tmux`).
-- **Schema and boundaries**: Public JSON uses schema v9 in this tree; branch on `error.code` and `error.recovery`, not prose. See [state discovery and retention](skills/rhost/references/FILES.md#state-discovery-and-retention) for `run.list`, `fs.changeset.list`, `state.list`, `state.usage`, and `state.prune`. `rhost` does not manage SSH credentials, system packages, Git branches/worktrees, or job scheduling.
+- **Schema and boundaries**: Public JSON uses schema v10 in this tree; branch on `error.code` and `error.recovery`, not prose. See [state discovery and retention](skills/rhost/references/FILES.md#state-discovery-and-retention) for `run.list`, `fs.changeset.list`, `state.list`, `state.usage`, and `state.prune`. `rhost` does not manage SSH credentials, system packages, Git branches/worktrees, or job scheduling.
 
 ## FreeBSD remote support
 
@@ -157,7 +157,7 @@ against a real remote macOS host has not yet been recorded (see
 
 - [Architecture and ownership](docs/ARCHITECTURE.md)
 - [Contract ledger](docs/CONTRACT.md)
-- [Request schema v9](schemas/request-v9.schema.json) and [Result schema v9](schemas/result-v9.schema.json)
+- [Request schema v10](schemas/request-v10.schema.json) and [Result schema v10](schemas/result-v10.schema.json)
 - [Agent skill](skills/rhost/SKILL.md)
 - [Glama MCP server listing](https://glama.ai/mcp/servers/starfield17/rhost)
 - [Contributor rules](AGENTS.md) and [Maintenance policy](docs/MAINTENANCE.md)

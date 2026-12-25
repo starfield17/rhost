@@ -47,7 +47,7 @@ pub(super) fn tools(profile: Profile, with_output_schema: bool) -> Result<Vec<To
     if profile.core() {
         tools.push(tool(
             "rhost_exec",
-            "Run one foreground shell command on an SSH host and return the schema-v9 exec envelope with exit status, stdout and stderr.",
+            "Run one foreground shell command on an SSH host and return the schema-v10 exec envelope with exit status, stdout and stderr.",
             exec(),
             annotations(false, true, false, true),
             &["exec"],

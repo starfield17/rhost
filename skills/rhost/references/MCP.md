@@ -58,7 +58,7 @@ Example `rhost_read` call:
 {"host":"gpu","path":"~/work/project/config.toml","max_bytes":4096}
 ```
 
-- Every response carries the schema-v9 result envelope in `structuredContent`.
+- Every response carries the schema-v10 result envelope in `structuredContent`.
 - Image reads return native MCP image items alongside structured metadata (media type and SHA-256).
 - Always inspect completion and partial-result fields before retrying—a successful `exec` or `run` observation can still report a nonzero child exit code.
 - `rhost_brief` reports boot-keyed facts, live activity, and remote instructions (`refresh: true` forces a fresh probe). You rarely need `helper_prepare` manually; `rhost_run` and file tools prepare the helper automatically.
@@ -80,7 +80,7 @@ Pipe a single closed JSON request (up to 16 MiB) through the CLI:
 
 ```bash
 rhost request --from - <<'EOF'
-{"schema_version":9,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
+{"schema_version":10,"operation":"fs.read","host":"gpu","params":{"path":"~/work/project/config.toml","max_bytes":4096}}
 EOF
 ```
 

@@ -47,6 +47,7 @@ pub(super) fn matrix_document(p: &crate::cli::Parsed) -> Result<Input, String> {
             .into();
     }
     Ok(Input::Document(
-        json!({"schema_version":9,"operation":"run.matrix","params":params}).to_string(),
+        json!({"schema_version":crate::SCHEMA_VERSION,"operation":"run.matrix","params":params})
+            .to_string(),
     ))
 }

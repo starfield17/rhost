@@ -101,7 +101,7 @@ pub(crate) fn boot_document(
                 .ok_or("invalid timeout")?;
             params["timeout_ms"] = (ns as u64).div_ceil(1_000_000).into();
         }
-        Ok(serde_json::json!({"schema_version":9,"operation":format!("connection.{group}"),"host":p.operand(0),"params":params}).to_string())
+        Ok(serde_json::json!({"schema_version":crate::SCHEMA_VERSION,"operation":format!("connection.{group}"),"host":p.operand(0),"params":params}).to_string())
     })();
     (document, help, usage)
 }

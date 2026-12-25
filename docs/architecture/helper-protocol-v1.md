@@ -1,7 +1,7 @@
 # Private helper protocol v1
 
 Status: implemented and exercised by native protocol/Run acceptance. Public
-requests use schema v9; these frames are a private Rust/C interface, not an
+requests use schema v10; these frames are a private Rust/C interface, not an
 alternate public API.
 
 ## Encoding

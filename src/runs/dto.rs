@@ -108,7 +108,7 @@ pub fn decode(kind: u32, bytes: &[u8], mux: bool) -> Result<Value, Error> {
                     .map_err(|_| protocol("invalid namespace boot identity"))?;
             }
             json!({
-                "schema_generations": [9],
+                "schema_generations": [crate::SCHEMA_VERSION],
                 "generation": generation,
                 "remote_time_unix": now,
                 "context": {
