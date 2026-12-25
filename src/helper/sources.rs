@@ -107,7 +107,7 @@ pub fn script(cache: &str, marker: &str, target: &str) -> String {
             "cat > \"$tmp/{name}\" <<'{delimiter}'\n{source}{delimiter}\n"
         ));
     }
-    let warnings = if target.starts_with("freebsd-") {
+    let warnings = if target.starts_with("freebsd-") || target.starts_with("darwin-") {
         " -Wall -Wextra"
     } else {
         ""

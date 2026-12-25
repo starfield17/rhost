@@ -17,7 +17,10 @@ case "$os" in
  FreeBSD)
     id=$(@FREEBSD_ID@)
     if [ -n "$id" ]; then source=kern.boot_id; fi ;;
- Darwin|*BSD)
+ Darwin)
+    id=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr 'A-F' 'a-f')
+    if [ -n "$id" ]; then source=kern.bootsessionuuid; fi ;;
+ *BSD)
     id=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr 'A-F' 'a-f')
     if [ -n "$id" ]; then source=kern.bootsessionuuid
     else
@@ -66,6 +69,7 @@ fn valid(id: &str) -> bool {
         return !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit());
     }
     id.len() == 36
+        && id != "00000000-0000-0000-0000-000000000000"
         && id.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
                 b == b'-'

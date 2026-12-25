@@ -172,3 +172,170 @@ exec /bin/sh -s"#,
     }
     Ok(())
 }
+
+#[test]
+fn darwin_uses_bootsessionuuid_or_unknown() -> Result<(), String> {
+    let h = Harness::open("boot-darwin")?;
+    h.stub(
+        "ssh",
+        r#"echo 'debug1: Server host key: example SHA256:placeholder' >&2
+exec /bin/sh -s"#,
+    )?;
+    h.stub(
+        "uname",
+        r#"case "$1" in
+            -s) echo Darwin;;
+            -r) echo 24.0.0;;
+            -m) echo arm64;;
+            *) echo Darwin;;
+        esac"#,
+    )?;
+    let schema: serde_json::Value =
+        serde_json::from_str(crate::support::SCHEMA).map_err(|e| e.to_string())?;
+    let validator = jsonschema::validator_for(&schema).map_err(|e| e.to_string())?;
+    for (raw, expected) in [
+        (
+            "A1B2C3D4-E5F6-4789-ABCD-EF0123456789",
+            "a1b2c3d4-e5f6-4789-abcd-ef0123456789",
+        ),
+        ("00000000-0000-0000-0000-000000000000", "unknown"),
+        ("not-a-uuid", "unknown"),
+        ("", "unknown"),
+    ] {
+        h.stub(
+            "sysctl",
+            &format!(
+                r#"case "$*" in
+                '-n kern.bootsessionuuid') printf '%s\n' '{raw}';;
+                '-n kern.boottime') echo '{{ sec = 123, usec = 0 }}';;
+                *) exit 1;;
+            esac"#
+            ),
+        )?;
+        let (_, v) = envelope(&h, &["observe", "gpu", "--json"])?;
+        assert_eq!(v["data"]["os"], "Darwin", "{v}");
+        assert_eq!(v["data"]["machine"], "arm64", "{v}");
+        assert_eq!(v["data"]["boot_id"], expected, "{v}");
+        let source = if expected == "unknown" {
+            "unknown"
+        } else {
+            "kern.bootsessionuuid"
+        };
+        assert_eq!(v["data"]["boot_id_source"], source, "{v}");
+        assert!(validator.is_valid(&v), "{v}");
+    }
+    Ok(())
+}
+
+#[test]
+fn darwin_doctor_brief_and_boot_guard_use_darwin_probes() -> Result<(), String> {
+    let h = Harness::open("darwin-probes")?;
+    h.stub(
+        "ssh",
+        r#"case "$*" in
+            *'-O check'*) exit 255;;
+        esac
+        for argument in "$@"; do remote="$argument"; done
+        exec /bin/bash -c "$remote""#,
+    )?;
+    h.stub(
+        "setsid",
+        r#"if [ "$1" = bash ] && [ "$2" = -lc ]; then shift 2; exec /bin/bash -c "$@"; fi
+exec "$@""#,
+    )?;
+    h.stub(
+        "uname",
+        r#"case "$1" in
+            -s) echo Darwin;;
+            -r) echo 24.0.0;;
+            -m) echo arm64;;
+            *) echo Darwin;;
+        esac"#,
+    )?;
+    h.stub("sw_vers", "echo macOS")?;
+    h.stub("dscacheutil", "printf 'name: user\\nshell: /bin/zsh\\n'")?;
+    let upper = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789";
+    let lower = "a1b2c3d4-e5f6-4789-abcd-ef0123456789";
+    h.stub(
+        "sysctl",
+        &format!(
+            r#"case "$*" in
+            '-n kern.bootsessionuuid') echo '{upper}';;
+            '-n hw.ncpu') echo 8;;
+            '-n hw.memsize') echo 17179869184;;
+            *) exit 1;;
+        esac"#
+        ),
+    )?;
+
+    let schema: serde_json::Value =
+        serde_json::from_str(crate::support::SCHEMA).map_err(|e| e.to_string())?;
+    let validator = jsonschema::validator_for(&schema).map_err(|e| e.to_string())?;
+
+    let (doc_out, doc) = envelope(&h, &["doctor", "gpu", "--json"])?;
+    assert_eq!(doc_out.status, 0, "{doc}");
+    assert_eq!(doc["data"]["online"], true, "{doc}");
+    assert_eq!(doc["data"]["os"], "macOS", "{doc}");
+    assert_eq!(doc["data"]["kernel"], "24.0.0", "{doc}");
+    assert_eq!(doc["data"]["arch"], "arm64", "{doc}");
+    assert_eq!(doc["data"]["wsl"], false, "{doc}");
+    assert!(
+        doc["data"]["login_shell"]
+            .as_str()
+            .is_some_and(|s| s.starts_with('/')),
+        "{doc}"
+    );
+    assert!(validator.is_valid(&doc), "{doc}");
+
+    let (brief_out, brief) = envelope(&h, &["brief", "gpu", "--json"])?;
+    assert_eq!(brief_out.status, 0, "{brief}");
+    assert_eq!(brief["data"]["static"]["os"], "macOS", "{brief}");
+    assert_eq!(brief["data"]["static"]["kernel"], "24.0.0", "{brief}");
+    assert_eq!(brief["data"]["static"]["arch"], "arm64", "{brief}");
+    assert_eq!(brief["data"]["static"]["boot_id"], lower, "{brief}");
+    assert_eq!(
+        brief["data"]["static"]["mem_total_bytes"], 17179869184u64,
+        "{brief}"
+    );
+    assert!(validator.is_valid(&brief), "{brief}");
+
+    let req = |boot: &str, cmd: &str| {
+        let payload = serde_json::json!({
+            "schema_version": 9,
+            "operation": "exec",
+            "host": "gpu",
+            "if_boot_id": boot,
+            "params": {"command": cmd},
+        });
+        crate::support::envelope_with_stdin(
+            &h,
+            &["request", "--from", "-"],
+            payload.to_string().as_bytes(),
+        )
+    };
+    let (exec_ok, ok_env) = req(lower, "printf guarded-ok")?;
+    assert_eq!(exec_ok.status, 0, "{ok_env}");
+    assert_eq!(
+        ok_env["data"]["output"]["stdout"]["content"], "guarded-ok",
+        "{ok_env}"
+    );
+    assert!(validator.is_valid(&ok_env), "{ok_env}");
+
+    let (exec_bad, bad_env) = req(
+        "00000000-0000-0000-0000-000000000001",
+        "printf must-not-run",
+    )?;
+    assert_eq!(exec_bad.status, 255, "{bad_env}");
+    assert_eq!(bad_env["error"]["code"], "CONTEXT_CHANGED", "{bad_env}");
+    assert!(validator.is_valid(&bad_env), "{bad_env}");
+
+    h.stub("sysctl", "echo '00000000-0000-0000-0000-000000000000'")?;
+    let (exec_unavail, unavail_env) = req(lower, "printf must-not-run")?;
+    assert_eq!(exec_unavail.status, 255, "{unavail_env}");
+    assert_eq!(
+        unavail_env["error"]["code"], "CONTEXT_UNAVAILABLE",
+        "{unavail_env}"
+    );
+    assert!(validator.is_valid(&unavail_env), "{unavail_env}");
+    Ok(())
+}

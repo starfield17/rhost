@@ -228,6 +228,27 @@ unavailable controller counters left null. Live autopsy returns
 `UNSUPPORTED_REMOTE_OS`. Missing tmux prevents session creation and listing
 with `REMOTE_DEPENDENCY_MISSING` and leaves the brief session list empty.
 
+## macOS (Darwin) remote capabilities
+
+The [platform matrix](../README.md#macos-darwin-remote-support) describes the
+`darwin-aarch64` and `darwin-x86_64` source-build scope and distinguishes
+CI/offline verification from pending real-SSH verification. SSH-005 and
+HELPER-002 use `kern.bootsessionuuid`, validated as a 36-character UUID and
+normalized to lowercase. Missing, malformed or all-zero evidence yields
+`unknown` on observation and `CONTEXT_UNAVAILABLE` on guarded operations;
+Darwin never falls back to wall-clock `kern.boottime`. See the
+[Darwin probe cases](../tests/acceptance/boot.rs:darwin_uses_bootsessionuuid_or_unknown),
+[Darwin doctor/brief/guard cases](../tests/acceptance/boot.rs:darwin_doctor_brief_and_boot_guard_use_darwin_probes),
+and [Darwin source-profile unit tests](../src/helper/tests.rs:darwin_arm64_and_x86_64_use_native_source_profile).
+
+Native file operations and PGID Runs retain their usual evidence requirements
+(with `wait4` `ru_maxrss` converted from bytes to KiB on Darwin). RUN-008
+requests for cgroups and requests for ephemeral or lazy workspaces return
+`UNSUPPORTED` before exec. Live autopsy returns `UNSUPPORTED_REMOTE_OS` while
+terminal autopsy returns `wait4` leader usage with controller counters null.
+Missing `tmux` or `flock` on stock macOS returns `REMOTE_DEPENDENCY_MISSING`
+for session operations.
+
 ## Cross-boot and process observations
 
 | ID | Required behavior | JSON path | Executable evidence |

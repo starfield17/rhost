@@ -428,7 +428,13 @@ pub(crate) fn remote_sha256(
     remote_path: &str,
     timeout: Duration,
 ) -> Result<String, Error> {
-    let command = format!("sha256sum -- {}", shell::path_quote(remote_path));
+    let quoted = shell::path_quote(remote_path);
+    let command = format!(
+        "if command -v sha256sum >/dev/null 2>&1; then sha256sum -- {quoted}; \
+         elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- {quoted}; \
+         elif command -v sha256 >/dev/null 2>&1; then sha256 -q -- {quoted}; \
+         else exit 127; fi"
+    );
     let (code, stdout, _) = run_remote(
         client,
         host,
@@ -440,7 +446,7 @@ pub(crate) fn remote_sha256(
     if code == 127 {
         return Err(Error::new(
             "REMOTE_DEPENDENCY_MISSING",
-            "verified transfer needs sha256sum on the remote host",
+            "verified transfer needs sha256sum, shasum, or sha256 on the remote host",
         ));
     }
     let digest = stdout.split_whitespace().next().unwrap_or("").to_string();

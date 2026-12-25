@@ -113,7 +113,7 @@ pub(crate) fn build_guarded_script(
     let expected = crate::shell::quote(expected.as_str());
     let begin = begin_token(spec.nonce);
     let mut script = format!(
-        "if [ \"$(uname -s)\" = FreeBSD ]; then rhost_boot=$({}); elif [ -r /proc/sys/kernel/random/boot_id ]; then IFS= read -r rhost_boot < /proc/sys/kernel/random/boot_id 2>/dev/null || rhost_boot=''; elif [ \"$(uname -s)\" = Darwin ]; then rhost_boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]'); else rhost_boot=''; fi\nif [ -z \"$rhost_boot\" ]; then printf '{boundary}{begin}\\n{boundary}{marker}:256\\n'; exit 0; fi\nif [ \"$rhost_boot\" != {expected} ]; then printf '{boundary}{begin}\\n{boundary}{marker}:257\\n'; exit 0; fi\n",
+        "if [ \"$(uname -s)\" = FreeBSD ]; then rhost_boot=$({}); elif [ \"$(uname -s)\" = Darwin ]; then rhost_boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]'); [ \"$rhost_boot\" = '00000000-0000-0000-0000-000000000000' ] && rhost_boot=''; elif [ -r /proc/sys/kernel/random/boot_id ]; then IFS= read -r rhost_boot < /proc/sys/kernel/random/boot_id 2>/dev/null || rhost_boot=''; else rhost_boot=''; fi\nif [ -z \"$rhost_boot\" ]; then printf '{boundary}{begin}\\n{boundary}{marker}:256\\n'; exit 0; fi\nif [ \"$rhost_boot\" != {expected} ]; then printf '{boundary}{begin}\\n{boundary}{marker}:257\\n'; exit 0; fi\n",
         super::boot::FREEBSD_ID
     );
     script.push_str(&build_script(spec, separator));

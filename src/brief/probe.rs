@@ -33,6 +33,9 @@ const BOOT_BLOCK: &str = r#"em() { printf '%s=%s\n' "$1" "$2"; }
 boot=""
 if [ "$(uname -s)" = FreeBSD ]; then
   boot=$(@FREEBSD_ID@)
+elif [ "$(uname -s)" = Darwin ]; then
+  boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]')
+  [ "$boot" = "00000000-0000-0000-0000-000000000000" ] && boot=""
 else
   if [ -r /proc/sys/kernel/random/boot_id ]; then IFS= read -r boot < /proc/sys/kernel/random/boot_id; fi
   [ -n "$boot" ] || boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null | tr '[:upper:]' '[:lower:]')
@@ -42,8 +45,11 @@ em boot_id "$boot"
 
 const STATIC_BLOCK: &str = r#"
 os=""
-if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null; os="${PRETTY_NAME:-}"; fi
-if [ -z "$os" ] && [ "$(uname -s 2>/dev/null)" = Darwin ]; then os=$(/usr/bin/sw_vers -productName 2>/dev/null); fi
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+  os=$(/usr/bin/sw_vers -productName 2>/dev/null || sw_vers -productName 2>/dev/null || printf Darwin)
+elif [ -r /etc/os-release ]; then
+  . /etc/os-release 2>/dev/null; os="${PRETTY_NAME:-}"
+fi
 em os "${os:-unknown}"
 em kernel "$(uname -r 2>/dev/null)"
 em arch "$(uname -m 2>/dev/null)"
@@ -52,7 +58,11 @@ cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
 [ -n "$cpus" ] || cpus=$(sysctl -n hw.ncpu 2>/dev/null)
 em cpus "${cpus:-0}"
 mem=""
-if [ -r /proc/meminfo ]; then mem=$(awk '/^MemTotal:/ { printf "%.0f\n", $2 * 1024; exit }' /proc/meminfo 2>/dev/null); fi
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+  mem=$(sysctl -n hw.memsize 2>/dev/null)
+elif [ -r /proc/meminfo ]; then
+  mem=$(awk '/^MemTotal:/ { printf "%.0f\n", $2 * 1024; exit }' /proc/meminfo 2>/dev/null)
+fi
 [ -n "$mem" ] || mem=$(sysctl -n hw.memsize 2>/dev/null)
 [ -n "$mem" ] || mem=$(sysctl -n hw.physmem 2>/dev/null)
 em mem_total_bytes "${mem:-0}"

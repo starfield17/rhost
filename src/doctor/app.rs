@@ -31,9 +31,11 @@ pub const CAPABILITIES: [&str; 11] = [
 fn probe_script() -> String {
     format!(
         r#"em() {{ printf '%s=%s\n' "$1" "$2"; }}
-os="$( [ ! -r /etc/os-release ] || (. /etc/os-release 2>/dev/null; printf '%s' "${{PRETTY_NAME:-}}") )"
-if [ -z "$os" ] && [ "$(uname -s)" = Darwin ]; then
-  os="$(/usr/bin/sw_vers -productName 2>/dev/null)"
+os=""
+if [ "$(uname -s)" = Darwin ]; then
+  os="$(/usr/bin/sw_vers -productName 2>/dev/null || sw_vers -productName 2>/dev/null || printf Darwin)"
+elif [ -r /etc/os-release ]; then
+  os="$(. /etc/os-release 2>/dev/null; printf '%s' "${{PRETTY_NAME:-}}")"
 fi
 em os "${{os:-unknown}}"
 em kernel "$(uname -r 2>/dev/null)"
@@ -41,9 +43,14 @@ em arch "$(uname -m 2>/dev/null)"
 user="$(id -un 2>/dev/null)"
 em user "$user"
 em home "$HOME"
-ls="$(getent passwd "$user" 2>/dev/null | cut -d: -f7)"
-if [ -z "$ls" ] && [ -x /usr/bin/dscacheutil ]; then
+if [ "$(uname -s)" = Darwin ]; then
   ls="$(/usr/bin/dscacheutil -q user -a name "$user" 2>/dev/null | awk '/^shell: / {{ print $2; exit }}')"
+  [ -n "$ls" ] || ls="$(dscacheutil -q user -a name "$user" 2>/dev/null | awk '/^shell: / {{ print $2; exit }}')"
+else
+  ls="$(getent passwd "$user" 2>/dev/null | cut -d: -f7)"
+  if [ -z "$ls" ] && [ -x /usr/bin/dscacheutil ]; then
+    ls="$(/usr/bin/dscacheutil -q user -a name "$user" 2>/dev/null | awk '/^shell: / {{ print $2; exit }}')"
+  fi
 fi
 [ -n "$ls" ] || ls="${{SHELL:-unknown}}"
 em login_shell "$ls"
@@ -57,7 +64,7 @@ done
 rd="${{RHOST_REMOTE_STATE:-{state}}}"
 if mkdir -p "$rd" 2>/dev/null && [ -w "$rd" ]; then em state_dir_writable yes; else em state_dir_writable no; fi
 em state_dir "$rd"
-if grep -qi microsoft /proc/version 2>/dev/null; then em wsl yes; else em wsl no; fi
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null; then em wsl yes; else em wsl no; fi
 "#,
         state = crate::transport::DEFAULT_REMOTE_STATE_DIR
     )

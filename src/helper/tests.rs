@@ -145,3 +145,37 @@ fn freebsd_amd64_uses_native_source_profile() -> Result<(), String> {
     assert!(script.contains("freebsd-x86_64"));
     Ok(())
 }
+
+#[test]
+fn darwin_arm64_and_x86_64_use_native_source_profile() -> Result<(), String> {
+    for (uname_m, abi) in [("arm64", "darwin-aarch64"), ("x86_64", "darwin-x86_64")] {
+        let observed = target::Target::observed(&format!("Darwin\n{uname_m}\n"), None)
+            .map_err(|e| e.message)?;
+        assert_eq!(observed.abi(), abi);
+        assert!(!artifact::supported(&observed));
+        let script = sources::script("~/cache", "prepared", &observed.abi());
+        assert!(script.contains("cc -std=c99 -O2 -Wall -Wextra"));
+        assert!(script.contains(abi));
+        let explicit = target::Target::explicit(abi).map_err(|e| e.message)?;
+        assert_eq!(
+            target::Target::observed("Darwin\n", Some(explicit))
+                .map_err(|e| e.message)?
+                .abi(),
+            abi
+        );
+        let mismatch = target::Target::explicit(abi).map_err(|e| e.message)?;
+        assert!(matches!(
+            target::Target::observed("Linux\n", Some(mismatch)),
+            Err(error) if error.code == "HELPER_INCOMPATIBLE"
+        ));
+        assert!(matches!(
+            build::Configuration::load(&observed, &|| false),
+            Err(error) if error.code == "CONFIG_INVALID"
+        ));
+    }
+    assert!(matches!(
+        target::Target::observed("Darwin\ni386\n", None),
+        Err(error) if error.code == "UNSUPPORTED_REMOTE_OS"
+    ));
+    Ok(())
+}

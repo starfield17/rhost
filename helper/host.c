@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(__APPLE__)
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #endif
@@ -52,6 +52,40 @@ int rh_boot_id(char out[37]) {
     rh_hex(id, sizeof id, hex);
     for (size_t i = 0, j = 0; i < 36; i++)
         out[i] = (i == 8 || i == 13 || i == 18 || i == 23) ? '-' : hex[j++];
+    out[36] = 0;
+    return 1;
+#elif defined(__APPLE__)
+    char bytes[64];
+    size_t size = sizeof bytes;
+    if (sysctlbyname("kern.bootsessionuuid", bytes, &size, NULL, 0) < 0)
+        return 0;
+    if (size != 36 && !(size == 37 && bytes[36] == '\0'))
+        return 0;
+    int nonzero = 0;
+    for (size_t i = 0; i < 36; i++) {
+        char c = bytes[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') {
+                out[0] = 0;
+                return 0;
+            }
+            out[i] = '-';
+        } else {
+            if (c >= 'A' && c <= 'F')
+                c = (char)(c - 'A' + 'a');
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                out[0] = 0;
+                return 0;
+            }
+            if (c != '0')
+                nonzero = 1;
+            out[i] = c;
+        }
+    }
+    if (!nonzero) {
+        out[0] = 0;
+        return 0;
+    }
     out[36] = 0;
     return 1;
 #else
