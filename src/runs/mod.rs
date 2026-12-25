@@ -230,7 +230,12 @@ fn execute_explicit(target: &Target<'_>, operation: &str, params: &str) -> Resul
             .map(|bytes| (Value::Null, bytes))
     } else if let Some(destination) = prepared.destination {
         helper
-            .egress(prepared.body, prepared.wait_ms, destination)
+            .egress(
+                prepared.body,
+                prepared.wait_ms,
+                destination,
+                prepared.isolated,
+            )
             .map(|bytes| (Value::Null, bytes))
     } else if mux {
         helper

@@ -289,7 +289,7 @@ static void resources(rh_buf *b, const rh_status *s) {
 
 int rh_status_write(int directory, const rh_status *s) {
     rh_buf b = {0};
-    rh_raw(&b, s->measured ? "RHST0003" : s->cgroup ? "RHST0002" : "RHST0001", 8);
+    rh_raw(&b, s->network_refused ? "RHST0004" : s->measured ? "RHST0003" : s->cgroup ? "RHST0002" : "RHST0001", 8);
     rh_byte(&b, s->state);
     rh_byte(&b, s->completion);
     rh_int(&b, s->value);
@@ -318,14 +318,17 @@ int rh_status_read(int directory, rh_status *s) {
     size_t size = 0;
     if (!rh_file(directory, "status", &data, &size, 256))
         return 0;
-    int cgroup = size == 51 && !memcmp(data, "RHST0002", 8);
+    /* A pre-exec namespace refusal has no resource counters. */
+    int refused = (size == 49 || size == 51) && !memcmp(data, "RHST0004", 8);
+    int cgroup = size == 51 && (refused || !memcmp(data, "RHST0002", 8));
     int measured = size >= 54 && !memcmp(data, "RHST0003", 8);
-    if (!measured && !cgroup && (size != 49 || memcmp(data, "RHST0001", 8))) {
+    if (!refused && !measured && !cgroup && (size != 49 || memcmp(data, "RHST0001", 8))) {
         free(data);
         return 0;
     }
     rh_reader r = {data, size, 8, 0};
     memset(s, 0, sizeof *s);
+    s->network_refused = refused;
     s->state = rh_read_byte(&r);
     s->completion = rh_read_byte(&r);
     s->value = rh_read_int(&r);
@@ -352,7 +355,7 @@ int rh_status_read(int directory, rh_status *s) {
         s->population = rh_read_byte(&r);
         s->containment_refused = rh_read_byte(&r);
     }
-    int ok = rh_done(&r) && s->population <= 2 && s->containment_refused <= 1 && s->state >= 1 && s->state <= 5 && s->out_open <= 1 && s->err_open <= 1 && s->incomplete <= 1 && s->out_kept <= s->out_bytes && s->err_kept <= s->err_bytes;
+    int ok = (!refused || s->state == 5) && rh_done(&r) && s->population <= 2 && s->containment_refused <= 1 && s->state >= 1 && s->state <= 5 && s->out_open <= 1 && s->err_open <= 1 && s->incomplete <= 1 && s->out_kept <= s->out_bytes && s->err_kept <= s->err_bytes;
     if (s->state == 4)
         ok = ok && ((s->completion == 1 && s->value <= 255) || (s->completion == 2 && s->value > 0));
     else

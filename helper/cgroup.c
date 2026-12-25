@@ -94,9 +94,12 @@ int rh_cgroup_prepare(rh_cgroup *group, const rh_cgroup_limits *limits) {
             if (n <= 0 || (size_t)n >= sizeof buf || !apply_limit(group, "memory", "memory.max", buf))
                 goto fail;
             int swap = openat(group->leaf, "memory.swap.max", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (swap < 0 && errno != ENOENT)
+                goto fail;
             if (swap >= 0) {
-                (void)write_once(swap, "0", 1);
-                close(swap);
+                int ok = write_once(swap, "0", 1);
+                if (close(swap) < 0 || !ok)
+                    goto fail;
             }
         }
         if (limits->cpu_max_percent) {

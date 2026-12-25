@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #define WORKERS 24
 #define ORDINARY 22
@@ -29,6 +30,20 @@ typedef struct {
     int answered;
     frame reply;
 } worker;
+/* Single-use descriptor handoff on a private waited start channel. */
+static int listener_lease = -1;
+static uint64_t lease_owner;
+
+int rh_mux_listener(void) { return listener_lease; }
+
+static void revoke_listener(void) {
+    if (listener_lease >= 0) {
+        (void)shutdown(listener_lease, SHUT_RDWR);
+        close(listener_lease);
+        listener_lease = -1;
+    }
+}
+
 static uint64_t reply_id;
 static volatile sig_atomic_t cancelled;
 static void cancel_start(int signal_number) {
@@ -130,6 +145,10 @@ static int dispatch(int tun_in, frame * input, worker workers[SLOTS], unsigned s
         return 0;
     pid_t pid = fork();
     if (pid == 0) {
+        if (listener_lease >= 0 && (kind != 2 || lease_owner)) {
+            close(listener_lease);
+            listener_lease = -1;
+        }
         if (tun_in >= 0)
             close(tun_in);
         close(pipefd[0]);
@@ -166,6 +185,8 @@ static int dispatch(int tun_in, frame * input, worker workers[SLOTS], unsigned s
         close(pipefd[0]);
         return 0;
     }
+    if (listener_lease >= 0 && kind == 2 && !lease_owner)
+        lease_owner = id;
     workers[slot].fd = pipefd[0];
     workers[slot].pid = pid;
     return 1;
@@ -189,7 +210,7 @@ static int is_tunnel(uint32_t kind) {
     return kind == RH_LISTEN || (kind >= RH_TCP_OPEN && kind <= RH_TCP_CLOSE);
 }
 
-static int spawn_tunnel(int *tun_in, worker workers[SLOTS]) {
+static int spawn_tunnel(int *tun_in, worker workers[SLOTS], int isolated) {
     int to_tun[2], from_tun[2];
     if (pipe(to_tun) < 0)
         return 0;
@@ -198,8 +219,18 @@ static int spawn_tunnel(int *tun_in, worker workers[SLOTS]) {
         close(to_tun[1]);
         return 0;
     }
+    int pair[2] = {-1, -1};
+    if (isolated && socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0) {
+        close(to_tun[0]);
+        close(to_tun[1]);
+        close(from_tun[0]);
+        close(from_tun[1]);
+        return 0;
+    }
     pid_t pid = fork();
     if (pid == 0) {
+        if (isolated)
+            close(pair[0]);
         close(to_tun[1]);
         close(from_tun[0]);
         for (unsigned i = 0; i < SLOTS; i++)
@@ -212,7 +243,11 @@ static int spawn_tunnel(int *tun_in, worker workers[SLOTS]) {
             if (devnull > STDERR_FILENO)
                 close(devnull);
         }
-        _exit(rh_tunnel_run(to_tun[0], from_tun[1]));
+        _exit(rh_tunnel_run(to_tun[0], from_tun[1], pair[1]));
+    }
+    if (isolated) {
+        close(pair[1]);
+        listener_lease = pair[0];
     }
     close(to_tun[0]);
     close(from_tun[1]);
@@ -277,6 +312,8 @@ int rh_mux(void) {
                     uint32_t kind = workers[i].kind;
                 if (kind == 2) {
                     workers[i].answered = 1;
+                    if (lease_owner == workers[i].id)
+                        revoke_listener();
                     (void)kill(workers[i].pid, SIGUSR1);
                 } else if (kind == 3 || kind == 4 || kind == 8 || kind == 9 || kind == 10 || kind == RH_FOLLOW) {
                     /* Finish an in-flight write before discarding the worker. */
@@ -300,7 +337,7 @@ int rh_mux(void) {
                     code = 255;
                     break;
                 }
-                if (tun_in < 0 && !spawn_tunnel(&tun_in, workers)) {
+                if (tun_in < 0 && !spawn_tunnel(&tun_in, workers, kind == RH_LISTEN && input.size == 1 && input.body[0] == 1)) {
                     code = 255;
                     break;
                 }
@@ -373,6 +410,8 @@ int rh_mux(void) {
             if (result) {
                 if (sending < WORKERS && rh_u32(workers[sending].reply.header + 12) == (workers[sending].kind | RH_REPLY))
                     workers[sending].answered = 1;
+                if (sending < WORKERS && workers[sending].id == lease_owner && workers[sending].answered)
+                    revoke_listener();
                 reset(&workers[sending].reply);
                 after = (sending + 1) % SLOTS;
                 sending = SLOTS;
@@ -399,6 +438,9 @@ int rh_mux(void) {
         if (fds[WORKERS + 2].revents) {
             int result = receive(workers[TUNNEL].fd, &workers[TUNNEL].reply);
             if (result <= 0) {
+                /* Unexpected loss of the private tunnel must end observation. */
+                if (listener_lease >= 0)
+                    code = 255;
                 retire(&workers[TUNNEL], result < 0);
                 if (sending == TUNNEL)
                     sending = SLOTS;
@@ -423,6 +465,7 @@ int rh_mux(void) {
         if (code)
             break;
     }
+    revoke_listener();
     reset(&input);
     reset(&tun_tx);
     if (tun_in >= 0)

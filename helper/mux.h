@@ -16,6 +16,7 @@
 #define RH_REPLY UINT32_C(0x80000000)
 void rh_mux_header(unsigned char header[RH_MUX_HEADER], uint64_t id, uint32_t kind, size_t size);
 int rh_mux(void);
+int rh_mux_listener(void);
 int rh_mux_active(void);
 int rh_mux_cancelled(void);
 uint64_t rh_mux_reply_id(void);

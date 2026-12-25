@@ -352,3 +352,49 @@ fn a_missing_worker_reply_is_scoped_to_its_request() -> Result<(), Box<dyn std::
     channel.disconnect()?;
     Ok(())
 }
+
+#[test]
+fn isolated_egress_requires_a_lease_and_closes_with_the_waited_channel()
+-> Result<(), Box<dyn std::error::Error>> {
+    let state = Sandbox::new();
+    let g = state.prepare();
+    let (k, expiry) = key();
+    let mut channel = Mux::open(&state, None)?;
+    let release = state.0.join("release");
+    let proof = state.0.join("proof");
+    let script = format!(
+        "touch {}; while [ ! -e {} ]; do sleep 0.05; done; bash -c 'if exec 3<>/dev/tcp/127.0.0.1/${{HTTP_PROXY##*:}}; then exit 1; fi; printf closed'",
+        rhost::shell::quote(&proof.to_string_lossy()),
+        rhost::shell::quote(&release.to_string_lossy())
+    );
+    let mut body = start(&g, &k, expiry, &script, 300, 10000);
+    body.push(0x14);
+    body.extend([0; 32]);
+    body.extend(1u32.to_be_bytes());
+    channel.write(&frame(1, 2, &body))?;
+    let (_, _, reply) = channel.get()?;
+    assert_eq!(Reader(&reply[1..]).text(), "UNSUPPORTED");
+    assert!(!proof.exists());
+    channel.write(&frame(2, 23, &[1]))?;
+    assert_eq!(channel.get()?, (2, 23, vec![0, 0, 0, 0, 1]));
+    channel.write(&frame(3, 2, &body))?;
+    let (_, _, reply) = channel.get()?;
+    if reply[0] != 0 {
+        assert_eq!(Reader(&reply[1..]).text(), "UNSUPPORTED");
+        assert!(!proof.exists());
+    } else {
+        // Keep RH02 connected beyond the waited start. The lease must already be gone.
+        channel.write(&frame(4, 8, &[]))?;
+        assert_eq!(channel.get()?.0, 4);
+        std::fs::write(&release, [])?;
+        let mut watch = Vec::new();
+        text(&mut watch, &g);
+        text(&mut watch, &k);
+        watch.extend(5000u32.to_be_bytes());
+        assert_eq!(state.call(9, &watch)[0], 0);
+        let response = state.call(3, &poll(&g, &k, 0, 0));
+        assert_eq!(super::completed(&response, &g, &k, 0).0, b"closed");
+        assert!(proof.exists());
+    }
+    channel.disconnect()
+}

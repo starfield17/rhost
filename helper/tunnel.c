@@ -1,6 +1,7 @@
 /* Persistent RH02 outbound TCP multiplexer for local and SOCKS5 forwards. */
 #include "tunnel.h"
 #include "mux.h"
+#include "netns.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -283,7 +284,7 @@ static int listen_loopback(byte_buf *out, uint64_t id) {
     return fd;
 }
 
-int rh_tunnel_run(int in_fd, int out_fd) {
+int rh_tunnel_run(int in_fd, int out_fd, int lease) {
     signal(SIGPIPE, SIG_IGN);
     if (!nonblock(in_fd) || !nonblock(out_fd))
         return 255;
@@ -296,11 +297,18 @@ int rh_tunnel_run(int in_fd, int out_fd) {
     byte_buf out = {0};
     unsigned char buf[TUN_CHUNK];
     int rc = 0, listener = -1;
+    int awaiting = 0;
     uint64_t reverse = UINT64_C(1) << 63;
     for (; ; ) {
         if (rx.complete) {
             if (rh_u32(rx.header + 12) == RH_LISTEN) {
-                if (listener >= 0 || rx.size || (listener = listen_loopback(&out, rh_u64(rx.header + 4))) < 0) {
+                if (lease >= 0 && !awaiting && listener < 0 && rx.size == 1 && rx.body[0] == 1) {
+                    /* A nonzero reservation token replaces the host port. */
+                    unsigned char body[5] = {0, 0, 0, 0, 1};
+                    if (!queue_reply(&out, rh_u64(rx.header + 4), RH_LISTEN, body, sizeof body))
+                        return 255;
+                    awaiting = 1;
+                } else if (lease >= 0 || listener >= 0 || rx.size || (listener = listen_loopback(&out, rh_u64(rx.header + 4))) < 0) {
                     rc = 255;
                     break;
                 }
@@ -308,7 +316,7 @@ int rh_tunnel_run(int in_fd, int out_fd) {
                 handle_frame(conns, &out, &rx);
             reset_rx(&rx);
         }
-        struct pollfd fds[TUN_MAX + 3];
+        struct pollfd fds[TUN_MAX + 4];
         int map[TUN_MAX];
         nfds_t nfds = 0;
         int pause_rx = out.len - out.off > TUN_OUT_HIGH;
@@ -330,11 +338,23 @@ int rh_tunnel_run(int in_fd, int out_fd) {
             fds[nfds++] = (struct pollfd) {conns[i].fd, ev, 0};
         }
         fds[nfds] = (struct pollfd) {pause_rx ? -1 : listener, POLLIN, 0};
-        if (poll(fds, nfds + 1, -1) < 0) {
+        fds[nfds + 1] = (struct pollfd){lease, POLLIN, 0};
+        if (poll(fds, nfds + 2, -1) < 0) {
             if (errno == EINTR)
                 continue;
             rc = 255;
             break;
+        }
+        if (fds[nfds + 1].revents) {
+            if (!awaiting || (fds[nfds + 1].revents & (POLLHUP | POLLERR | POLLNVAL)))
+                break;
+            listener = rh_netns_recv_listener(lease);
+            unsigned char ack = 1;
+            if (listener < 0 || !nonblock(listener) || write(lease, &ack, 1) != 1) {
+                rc = 255;
+                break;
+            }
+            awaiting = 0;
         }
         if (fds[nfds].revents & POLLIN) {
             int fd = accept(listener, NULL, NULL);

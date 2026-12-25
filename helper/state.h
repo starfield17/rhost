@@ -28,7 +28,7 @@ typedef struct {
     unsigned measured;
     unsigned state, completion, value, out_open, err_open, incomplete;
     uint64_t out_bytes, err_bytes, out_kept, err_kept;
-    unsigned cgroup, population, containment_refused;
+    unsigned cgroup, population, containment_refused, network_refused;
 } rh_status;
 void rh_cgroup_metrics(const rh_cgroup *group, rh_status *status);
 void rh_members(int fd, pid_t child, const rh_cgroup *group);

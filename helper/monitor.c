@@ -1,5 +1,6 @@
 #include "state.h"
 #include "netns.h"
+#include "mux.h"
 #include <sys/resource.h>
 #include "lazy.h"
 #include <stdio.h>
@@ -79,7 +80,7 @@ static int drain(int fd, int log, uint64_t *total, uint64_t *kept, unsigned *bro
     return 1;
 }
 
-static void command_child(int directory, int lock, rh_start *q, int out[2], int err[2], int ack[2], int socket_fd, int gate[2], int net_pair[2], rh_cgroup *group, int startup) {
+static void command_child(int directory, int lock, rh_start *q, int out[2], int err[2], int ack[2], int socket_fd, int gate[2], rh_cgroup *group, int startup) {
     close(out[0]);
     close(err[0]);
     close(ack[0]);
@@ -87,8 +88,7 @@ static void command_child(int directory, int lock, rh_start *q, int out[2], int 
     close(lock);
     if (startup >= 0)
         close(startup);
-    if (net_pair[0] >= 0)
-        close(net_pair[0]);
+    int lease = rh_mux_listener();
     rh_cgroup_close(group, 0);
     if (gate[0] >= 0) {
         close(gate[1]);
@@ -102,23 +102,11 @@ static void command_child(int directory, int lock, rh_start *q, int out[2], int 
             _exit(126);
     }
     unsigned proxy_port = q->port;
-    if (q->network_none) {
-        if (!rh_netns_enter(q->ephemeral)) {
-            if (net_pair[1] >= 0)
-                close(net_pair[1]);
-            _exit(126);
-        }
-        if (q->port) {
-            if (!rh_netns_send_listener(net_pair[1], &proxy_port)) {
-                close(net_pair[1]);
-                _exit(126);
-            }
-            close(net_pair[1]);
-            net_pair[1] = -1;
-        }
-    }
-    if (net_pair[1] >= 0)
-        close(net_pair[1]);
+    if (q->network_none && (!rh_netns_enter(q->ephemeral) ||
+            (q->port && (lease < 0 || !rh_netns_send_listener(lease, &proxy_port)))))
+        _exit(126);
+    if (lease >= 0)
+        close(lease);
     signal(SIGPIPE, SIG_DFL);
     signal(SIGHUP, SIG_DFL);
     signal(SIGINT, SIG_DFL);
@@ -179,9 +167,9 @@ void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int star
     rh_status status = {0};
     status.state = 2;
     status.cgroup = q->cgroup;
-    int out[2] = { -1, -1}, err[2] = { -1, -1}, ack[2] = { -1, -1}, gate[2] = { -1, -1}, net_pair[2] = { -1, -1}, socket_fd = -1;
-    int out_log = -1, err_log = -1, bridge_stop = -1;
-    pid_t child = -1, bridge_pid = -1;
+    int out[2] = { -1, -1}, err[2] = { -1, -1}, ack[2] = { -1, -1}, gate[2] = { -1, -1}, socket_fd = -1;
+    int out_log = -1, err_log = -1;
+    pid_t child = -1;
     if (q->cgroup && !rh_cgroup_prepare(group, &q->limits))
         goto lost;
     if (fchdir(directory) < 0)
@@ -195,8 +183,6 @@ void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int star
         goto lost;
     if (pipe(out) < 0 || pipe(err) < 0 || pipe(ack) < 0 || (q->cgroup && pipe(gate) < 0))
         goto lost;
-    if (q->network_none && q->port && socketpair(AF_UNIX, SOCK_STREAM, 0, net_pair) < 0)
-        goto lost;
     out_log = logs(directory, "stdout");
     err_log = logs(directory, "stderr");
     if (out_log < 0 || err_log < 0)
@@ -207,11 +193,9 @@ void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int star
     if (child < 0)
         goto lost;
     if (child == 0)
-        command_child(directory, lock, q, out, err, ack, socket_fd, gate, net_pair, group, startup);
-    if (net_pair[1] >= 0) {
-        close(net_pair[1]);
-        net_pair[1] = -1;
-    }
+        command_child(directory, lock, q, out, err, ack, socket_fd, gate, group, startup);
+    if (rh_mux_listener() >= 0)
+        close(rh_mux_listener());
     if (q->cgroup) {
         close(gate[0]);
         gate[0] = -1;
@@ -228,19 +212,6 @@ void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int star
         gate[1] = -1;
         status.population = 2;
     }
-    if (net_pair[0] >= 0) {
-        int ok = rh_netns_bridge_start(net_pair[0], q->port, &bridge_pid, &bridge_stop);
-        close(net_pair[0]);
-        net_pair[0] = -1;
-        if (!ok) {
-            if (q->cgroup)
-                (void)rh_cgroup_kill(group);
-            (void)kill(child, SIGKILL);
-            while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
-            }
-            goto lost;
-        }
-    }
     close(out[1]);
     out[1] = -1;
     close(err[1]);
@@ -256,6 +227,12 @@ void rh_monitor(int directory, int lock, rh_start *q, rh_cgroup *group, int star
     ack[0] = -1;
     if (acknowledged != 1 || ready != 1)
         ready = 0;
+    if (!ready && q->network_none) {
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+        }
+        status.network_refused = 1;
+        goto lost;
+    }
     if (!nonblock(out[0]) || !nonblock(err[0])) {
         if (q->cgroup)
             (void) rh_cgroup_kill(group);
@@ -491,7 +468,6 @@ lost:
     }
     (void)rh_status_write(directory, &status);
 finish:
-    rh_netns_bridge_stop(bridge_pid, bridge_stop);
     if (startup >= 0)
         close(startup);
     rh_cgroup_close(group, 1);
@@ -511,8 +487,6 @@ finish:
             close(ack[i]);
         if (gate[i] >= 0)
             close(gate[i]);
-        if (net_pair[i] >= 0)
-            close(net_pair[i]);
     }
     close(lock);
     close(directory);

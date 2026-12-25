@@ -137,6 +137,7 @@ pub struct Prepared {
     pub extended: bool,
     pub lazy: Option<String>,
     pub destination: Option<String>,
+    pub isolated: bool,
     pub diff_max_bytes: Option<u32>,
 }
 fn invalid(message: &str) -> Error {
@@ -196,6 +197,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
     let mut extended = false;
     let mut lazy = None;
     let mut destination = None;
+    let mut isolated = false;
     let mut diff_max_bytes = None;
     let (kind, _operation) = match operation {
         "metadata" => {
@@ -295,6 +297,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
                         "egress requires positive wait_ms and egress_allow host:port",
                     ));
                 }
+                isolated = matches!(p.network, Network::None);
                 destination = Some(p.egress_allow);
             } else if !p.egress_allow.is_empty() {
                 return Err(invalid("egress_allow requires egress_via_local"));
@@ -443,6 +446,7 @@ pub fn prepare(operation: &str, host: &str, params: &str) -> Result<Prepared, Er
         extended,
         lazy,
         destination,
+        isolated,
         diff_max_bytes,
     })
 }

@@ -130,7 +130,7 @@ impl Start {
         set(fields, "key", key.as_deref().unwrap_or(PLACEHOLDER_KEY))?;
         set(fields, "expires_unix", key_expiry.unwrap_or(1))?;
         request::prepare("run.start", target.host, &serialize(fields)?)?;
-        let intent: BTreeMap<_, _> = [
+        let mut intent: BTreeMap<_, _> = [
             "cwd",
             "program",
             "environment",
@@ -151,6 +151,10 @@ impl Start {
         .map(|(name, raw)| serde_json::from_str::<Value>(raw.get()).map(|v| (name, v)))
         .collect::<Result<_, _>>()
         .map_err(|e| invalid(e.to_string()))?;
+        // Preserve the canonical payload used before network isolation existed.
+        if intent.get("network").and_then(Value::as_str) == Some("inherit") {
+            intent.remove("network");
+        }
         let bytes = serde_json::to_vec(&intent).map_err(|e| invalid(e.to_string()))?;
         Ok(Self {
             tag,
@@ -454,4 +458,30 @@ pub(super) fn validate_start(target: &Target<'_>, raw: &str) -> Result<(), Error
         set(&mut fields, "generation", PLACEHOLDER_GENERATION)?;
     }
     Start::parse(target, &mut fields).map(|_| ())
+}
+
+#[test]
+fn default_network_preserves_previous_tag_digest() -> Result<(), Error> {
+    let client = crate::transport::Client::new(Default::default());
+    let target = Target {
+        client: &client,
+        host: "gpu",
+        cancelled: &|| false,
+        boot_guard: None,
+        pool: None,
+    };
+    let legacy = br#"{"containment":"pgid","cwd":"~","environment":{"inherit":true,"values":{}},"program":{"argv":["true"]},"stdin_base64":""}"#;
+    let mut doc = json!({"generation":PLACEHOLDER_GENERATION,"program":{"argv":["true"]}});
+    let digest =
+        |v: &Value| Start::parse(&target, &mut start_fields(&v.to_string())?).map(|s| s.payload);
+    assert_eq!(digest(&doc)?, caller::digest(legacy));
+    doc["network"] = json!("inherit");
+    assert_eq!(digest(&doc)?, caller::digest(legacy));
+    doc["network"] = json!("none");
+    assert_ne!(digest(&doc)?, caller::digest(legacy));
+    doc["containment"] = json!("cgroup");
+    let unlimited = digest(&doc)?;
+    doc["pids_max"] = json!(10);
+    assert_ne!(digest(&doc)?, unlimited);
+    Ok(())
 }

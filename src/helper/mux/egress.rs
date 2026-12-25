@@ -32,6 +32,7 @@ impl Helper<'_> {
         mut body: Writer,
         wait: u32,
         destination: String,
+        isolated: bool,
     ) -> Result<Vec<u8>, Error> {
         let channel = self.open_mux(true)?;
         let mut reverse = channel
@@ -46,7 +47,11 @@ impl Helper<'_> {
             active: Arc::new(AtomicBool::new(true)),
         });
         drop(reverse);
-        let reply = channel.request(LISTEN, Writer::default(), 15000, self.cancelled, |_, _| {
+        let mut listen = Writer::default();
+        if isolated {
+            listen.byte(1);
+        }
+        let reply = channel.request(LISTEN, listen, 15000, self.cancelled, |_, _| {
             Err(super::unanswered())
         })?;
         let mut reader = codec::Reader::new(&reply);

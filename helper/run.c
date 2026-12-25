@@ -249,12 +249,12 @@ static int submit(uint32_t kind, rh_reader *r) {
         error = rg_capacity(&s, 0);
         if (error)
             goto refused;
-        if (q.network_none && !rh_netns_probe()) {
+        if (q.network_none && ((q.port && rh_mux_listener() < 0) || !rh_netns_probe())) {
             error = "UNSUPPORTED";
             goto refused;
         }
-        if (q.cgroup && (!rh_cgroup_parent(&group) || pipe(startup) < 0)) {
-            error = "CONTAINMENT_UNAVAILABLE";
+        if ((q.cgroup && !rh_cgroup_parent(&group)) || ((q.network_none || q.cgroup) && pipe(startup) < 0)) {
+            error = q.cgroup ? "CONTAINMENT_UNAVAILABLE" : "UNSUPPORTED";
             goto refused;
         }
         char staging[96];
@@ -334,21 +334,28 @@ static int submit(uint32_t kind, rh_reader *r) {
     }
     if (q.lazy && lazy_active())
         q.wait = lazy_serve(&q, directory) ? 3000 : 0;
+    int startup_failed = 0;
     if (startup[0] >= 0) {
-        unsigned char answer;
-        ssize_t received;
+        unsigned char answer = 0;
+        ssize_t received = 0;
         if (!rh_mux_cancelled()) {
             do {
                 received = read(startup[0], &answer, 1);
             } while (received < 0 && errno == EINTR && !rh_mux_cancelled());
         }
+        startup_failed = received != 1 || answer != 1;
         close(startup[0]);
         startup[0] = -1;
     }
     rh_status observed;
     int result;
-    if (q.cgroup && rh_current_status(directory, &observed) && observed.containment_refused)
+    int observed_setup = (q.cgroup || q.network_none) && rh_current_status(directory, &observed);
+    if (observed_setup && observed.network_refused)
+        result = rh_refuse(kind, "UNSUPPORTED", "network setup failed before exec");
+    else if (observed_setup && observed.containment_refused)
         result = rh_refuse(kind, "CONTAINMENT_UNAVAILABLE", "cgroup v2 containment failed before exec");
+    else if (startup_failed)
+        result = rh_refuse(kind, "REMOTE_EXECUTION_UNKNOWN", "startup acknowledgement unavailable");
     else
         result = observation(kind, &s, q.key, directory, q.wait, 0, 0, 4096, 1);
     close(directory);
