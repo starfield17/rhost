@@ -212,3 +212,32 @@ fn omitted_generation_on_an_unprepared_run_list_has_typed_readiness() -> Result<
     assert!(!h.path("missing-namespace").exists());
     Ok(())
 }
+
+#[test]
+fn plain_reads_writes_and_patches_share_the_json_cas_ledger() -> Result<(), String> {
+    use crate::support::{run, run_with_stdin};
+    let h = Harness::open("plain-cas")?;
+    crate::hosts::local_host(&h)?;
+    h.write("file", "before\n", None)?;
+    let path = h.path("file");
+    let path = path.to_str().ok_or("path")?;
+    let read = run(&h, &["fs", "read", "gpu", path])?;
+    assert_eq!(read.status, 0, "{}", read.stderr);
+    assert_eq!(read.stdout, "before\n");
+    let write = run_with_stdin(&h, &["fs", "write", "gpu", path], b"middle\n")?;
+    assert_eq!(write.status, 0, "{}", write.stderr);
+    let patch = run_with_stdin(
+        &h,
+        &["fs", "patch", "gpu", path],
+        br#"{"edits":[{"old":"middle","new":"after"}]}"#,
+    )?;
+    assert_eq!(patch.status, 0, "{}", patch.stderr);
+    assert_eq!(std::fs::read(path).map_err(|e| e.to_string())?, b"after\n");
+    let (_, replaced) = crate::support::envelope_with_stdin(
+        &h,
+        &["fs", "write", "gpu", path, "--json"],
+        b"final\n",
+    )?;
+    assert_eq!(replaced["data"]["mutation"], "applied", "{replaced}");
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Official SDK stdio delivery over the same capability requests as the CLI.
 mod admission;
 mod catalog;
+mod compact;
 mod fields;
 mod image;
 mod input;
@@ -40,7 +41,7 @@ impl ServerHandler for Server {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("rhost", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Use the nine core tools: rhost_exec, rhost_run, rhost_read, rhost_edit, rhost_find, rhost_term, rhost_brief, rhost_transfer and rhost_tunnel; rhost_admin is exposed only in the admin and full profiles. Inspect coverage and next_request before claiming completeness. Run wait and observer cancellation leave detached Runs alive. Foreground exec cancellation can stop its command; retain generation/key/payload before start. Session exec timeout may interrupt; cancel does not revoke it. Inspect completion, mutation and error.recovery before retry. Image reads return native image content plus JSON metadata. OpenSSH owns authentication and host keys.",
+                "Use the nine core tools: rhost_exec, rhost_run, rhost_read, rhost_edit, rhost_find, rhost_term, rhost_brief, rhost_transfer and rhost_tunnel; rhost_admin is exposed only in the admin and full profiles. Read structuredContent for v10 metadata or set debug:true for the full envelope in text. Inspect coverage and next_request before claiming completeness. Run wait and observer cancellation leave detached Runs alive. Foreground exec cancellation can stop its command; retain generation/key/payload before start. Session exec timeout may interrupt; cancel does not revoke it. Inspect completion, mutation and error.recovery before retry. Image reads return native image content plus JSON metadata. OpenSSH owns authentication and host keys.",
             )
     }
     async fn list_tools(
@@ -55,12 +56,12 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !self.tools.iter().any(|tool| tool.name == request.name) {
+        let Some(tool) = self.tools.iter().find(|tool| tool.name == request.name) else {
             return Err(ErrorData::method_not_found::<CallToolRequestMethod>());
-        }
+        };
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         let argument_bytes = arguments.to_string().len();
-        let routed = match route::route(&request.name, arguments) {
+        let (routed, debug) = match route::route(&request.name, arguments) {
             Ok(routed) => routed,
             Err(message) => {
                 return Ok(
@@ -119,7 +120,7 @@ impl ServerHandler for Server {
         })
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        Ok(image::respond(result).into())
+        Ok(image::respond(result, debug || tool.output_schema.is_some()).into())
     }
 }
 async fn interruption(interrupt: &crate::signals::Interrupt) {

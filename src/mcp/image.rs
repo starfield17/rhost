@@ -4,23 +4,28 @@ use serde_json::Value;
 
 /// Keep base64 out of `structured_content` and the metadata text item; the
 /// protocol image item is the only place the bytes appear.
-pub(super) fn respond(result: Value) -> CallToolResult {
+pub(super) fn respond(mut result: Value, full: bool) -> CallToolResult {
     if result["ok"] != true {
         return CallToolResult::structured_error(result);
     }
     let images = collect(&result);
-    if images.is_empty() {
+    if full && images.is_empty() {
         return CallToolResult::structured(result);
     }
-    let mut metadata = result;
-    strip(&mut metadata);
+    if !images.is_empty() {
+        strip(&mut result);
+    }
     let mut content = images
         .into_iter()
         .map(|(data, media_type)| ContentBlock::image(data, media_type))
         .collect::<Vec<_>>();
-    content.push(ContentBlock::text(metadata.to_string()));
+    content.push(ContentBlock::text(if full {
+        result.to_string()
+    } else {
+        super::compact::text(&result)
+    }));
     let mut answer = CallToolResult::success(content);
-    answer.structured_content = Some(metadata);
+    answer.structured_content = Some(result);
     answer
 }
 

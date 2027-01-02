@@ -358,6 +358,15 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
         let validator = jsonschema::validator_for(&input(tool))?;
         for arguments in valid {
             assert!(validator.is_valid(&arguments), "{tool}: {arguments}");
+            let mut debug = arguments.clone();
+            for flag in [json!(true), json!(false), json!(null), json!("true")] {
+                debug["debug"] = flag;
+                assert_eq!(
+                    validator.is_valid(&debug),
+                    debug["debug"].is_boolean(),
+                    "{tool}: {debug}"
+                );
+            }
             let mut extra = arguments.clone();
             extra["surprise"] = json!(true);
             assert!(!validator.is_valid(&extra), "{tool}: extra field");
@@ -370,6 +379,9 @@ fn tool_input_projection_preserves_target_and_parameter_refusals()
         assert!(!validator.is_valid(&json!({})), "{tool}: empty arguments");
         for arguments in invalid {
             assert!(!validator.is_valid(&arguments), "{tool}: {arguments}");
+            let mut debug = arguments.clone();
+            debug["debug"] = json!(true);
+            assert!(!validator.is_valid(&debug), "{tool}: {debug}");
         }
     }
     Ok(())

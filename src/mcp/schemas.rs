@@ -30,6 +30,7 @@ pub(super) fn choice(values: &[&str]) -> Value {
 }
 pub(super) fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
     let mut props = Map::new();
+    props.insert("debug".into(), boolean());
     for (name, value) in properties {
         props.insert(name.into(), value);
     }
@@ -134,13 +135,8 @@ pub(super) fn run() -> Value {
             ("tree", s.clone()),
             ("subdir", s.clone()),
             ("wait", boolean()),
-            (
-                "action",
-                choice(&[
-                    "start", "matrix", "wait", "watch", "read", "search", "autopsy", "diff",
-                    "signal", "apply", "discard", "list",
-                ]),
-            ),
+            // The action branches below enumerate all accepted names.
+            ("action", json!({"type":"string"})),
             ("generation", json!({"type":"string","pattern":GENERATION})),
             ("key", json!({"$ref":"#/$defs/k"})),
             ("expires_unix", int(1, 999_999_999_999)),
@@ -232,7 +228,7 @@ pub(super) fn run() -> Value {
     schema["$defs"]["b"] = fields["max_bytes"].clone();
     json!({
         "type":"object","unevaluatedProperties":false,"$defs":schema["$defs"],
-        "required":["action"],"properties":select("action"),
+        "required":["action"],"properties":select("action debug"),
         "dependentRequired":{"match_mode":["until_match"],"match_stream":["until_match"]},
         "if":{"properties":{"action":{"enum":["start","matrix"]}}},
         "then":{
@@ -469,12 +465,12 @@ pub(super) fn term() -> Value {
 }
 pub(super) fn brief() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
-    json!({"type":"object","$defs":{"s":nonempty()},"unevaluatedProperties":false,"oneOf":[
+    json!({"type":"object","$defs":{"s":nonempty()},"properties":{"debug":boolean()},"unevaluatedProperties":false,"oneOf":[
         {"required":["action"],"properties":{"action":{"const":"hosts"}}},
         {"required":["action"],"properties":{"action":{"const":"audit"},"limit":int_min(0),"host":s}},
-        {"required":["host"],"properties":{"host":s,"timeout_ms":int_min(0)},"oneOf":[
-            {"properties":{"action":{"enum":["brief","doctor","connection_status","observe"]},"refresh":boolean(),"max_instructions_bytes":int(0,32768),"if_boot_id":boot()}},
-            {"properties":{"action":{"const":"wait"},"after_boot":s,"expect_host_key":s,"until":choice(&["ssh","shell","helper"]),"refresh":boolean(),"max_instructions_bytes":int(0,32768)},"required":["action","after_boot"]}
+        {"required":["host"],"properties":{"host":s,"timeout_ms":int_min(0),"refresh":boolean(),"max_instructions_bytes":int(0,32768)},"oneOf":[
+            {"properties":{"action":{"enum":["brief","doctor","connection_status","observe"]},"if_boot_id":boot()}},
+            {"properties":{"action":{"const":"wait"},"after_boot":s,"expect_host_key":s,"until":choice(&["ssh","shell","helper"])},"required":["action","after_boot"]}
         ]}
     ]})
 }
@@ -483,10 +479,7 @@ pub(super) fn transfer() -> Value {
     let mut schema = object(
         vec![
             ("host", s.clone()),
-            (
-                "action",
-                choice(&["put", "get", "sync", "mirror", "batch", "push", "pull"]),
-            ),
+            ("action", json!({"type":"string"})),
             ("local_path", s.clone()),
             ("remote_rel_path", s.clone()),
             ("name", s.clone()),
@@ -509,18 +502,19 @@ pub(super) fn transfer() -> Value {
         &["host", "action"],
     );
     schema["$defs"] = json!({"s": nonempty()});
-    schema["allOf"] = json!([
-        {"if":{"properties":{"action":{"enum":["put","get","sync","mirror"]}}},"then":{"required":["src","dst"]}},
-        {"if":{"properties":{"action":{"const":"batch"}}},"then":{"required":["manifest"],"properties":{"src":false,"dst":false,"local_path":false,"remote_rel_path":false}},"else":{"properties":{"manifest":false}}},
-        {"if":{"properties":{"action":{"const":"push"}}},"then":{"required":["local_path"]}},
-        {"if":{"properties":{"action":{"const":"pull"}}},"then":{"required":["local_path","remote_rel_path"],
-            "oneOf":[{"required":["tree"],"properties":{"run_id":false,"generation":false}},{"required":["run_id"],"properties":{"tree":false}}]}}
+    // Each branch defines its actions once. Only batch accepts a manifest.
+    schema["oneOf"] = json!([
+        {"properties":{"action":{"enum":["put","get","sync","mirror"]},"manifest":false},"required":["src","dst"]},
+        {"properties":{"action":{"const":"batch"},"src":false,"dst":false,"local_path":false,"remote_rel_path":false},"required":["manifest"]},
+        {"properties":{"action":{"const":"push"},"manifest":false},"required":["local_path"]},
+        {"properties":{"action":{"const":"pull"},"manifest":false},"required":["local_path","remote_rel_path"],
+            "oneOf":[{"required":["tree"],"properties":{"run_id":false,"generation":false}},{"required":["run_id"],"properties":{"tree":false}}]}
     ]);
     schema
 }
 pub(super) fn tunnel() -> Value {
     let s = json!({"$ref":"#/$defs/s"});
-    json!({"type":"object","$defs":{"s":nonempty()},"required":["action"],
+    json!({"type":"object","$defs":{"s":nonempty()},"required":["action"],"properties":{"debug":boolean()},
     "unevaluatedProperties":false,"oneOf":[
         {"properties":{"action":{"const":"list"}}},
         {"properties":{"action":{"const":"close"},"tunnel_id":s},"required":["tunnel_id"]},

@@ -414,3 +414,151 @@ fn a_cancelled_queued_call_remains_unsubmitted_when_capacity_returns() -> Result
     );
     Ok(())
 }
+
+fn assert_full_text(result: &Value) -> Result<(), String> {
+    let text = result["content"][0]["text"]
+        .as_str()
+        .ok_or("missing text")?;
+    let parsed: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    assert_eq!(parsed, result["structuredContent"]);
+    assert_eq!(parsed["schema_version"], 10);
+    Ok(())
+}
+
+#[test]
+fn compact_exec_keeps_evidence_and_debug_is_per_call() -> Result<(), String> {
+    let h = Harness::open("mcp-text")?;
+    crate::hosts::local_host(&h)?;
+    let mut m = Mcp::open(&h)?;
+    let mut args = json!({"host":"gpu","command":"printf 'one\\n\"two\"\\n'"});
+    for (id, debug) in [(2, None), (3, Some(true)), (4, Some(false)), (5, None)] {
+        if let Some(debug) = debug {
+            args["debug"] = json!(debug);
+        } else if let Some(object) = args.as_object_mut() {
+            object.remove("debug");
+        }
+        m.start(id, "rhost_exec", args.clone())?;
+        let result = &m.answer(id)?["result"];
+        let envelope = &result["structuredContent"];
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(envelope["schema_version"], 10);
+        assert_eq!(envelope["error"], Value::Null);
+        let data = &envelope["data"];
+        assert_eq!(data["output"]["stdout"]["content"], "one\n\"two\"\n");
+        assert_eq!(data["output"]["stdout"]["bytes"], 10);
+        assert_eq!(data["output"]["stderr"]["truncated"], false);
+        assert_eq!(data["cleanup"]["status"], "not_attempted");
+        assert!(data["duration_ms"].is_number());
+        if debug == Some(true) {
+            assert_full_text(result)?;
+        } else {
+            assert_eq!(result["content"][0]["text"], "one\n\"two\"\n");
+        }
+    }
+    m.start(
+        6,
+        "rhost_exec",
+        json!({"host":"gpu","command":"printf warn >&2; exit 17"}),
+    )?;
+    let result = &m.answer(6)?["result"];
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["content"][0]["text"], "[exit 17]\n[stderr]\nwarn");
+    assert_eq!(
+        result["structuredContent"]["data"]["execution"]["exit_code"],
+        17
+    );
+
+    let before = h.tool_calls("ssh").len();
+    args["debug"] = json!("false");
+    m.start(7, "rhost_exec", args.clone())?;
+    let refused = &m.answer(7)?["result"];
+    assert_eq!(refused["isError"], true);
+    assert_full_text(refused)?;
+    assert_eq!(
+        refused["structuredContent"]["error"]["code"],
+        "CONFIG_INVALID"
+    );
+    assert_eq!(
+        refused["structuredContent"]["error"]["recovery"]["submission"],
+        "not_submitted"
+    );
+    assert_eq!(h.tool_calls("ssh").len(), before);
+    m.close()?;
+
+    let mut schema = Mcp::open_with_args(&h, &["mcp", "--with-output-schema"])?;
+    args["debug"] = json!(false);
+    schema.start(2, "rhost_exec", args)?;
+    let result = &schema.answer(2)?["result"];
+    assert_eq!(result["isError"], false);
+    assert_full_text(result)?;
+    schema.close()
+}
+
+#[test]
+fn compact_edit_and_read_preserve_hashes_continuations_and_failures() -> Result<(), String> {
+    let h = Harness::open("mcp-edit-text")?;
+    crate::hosts::local_host(&h)?;
+    let mut m = Mcp::open(&h)?;
+    let path = h.path("sample");
+    let write =
+        json!({"host":"gpu","action":"write","path":path,"content":"one\ntwo\n","create":true});
+    m.start(2, "rhost_edit", write.clone())?;
+    let result = &m.answer(2)?["result"];
+    let data = &result["structuredContent"]["data"];
+    assert_eq!(data["mutation"], "applied", "{result}");
+    assert_eq!(data["bytes"], 8);
+    assert_eq!(
+        result["content"][0]["text"],
+        format!("applied {}", data["path"])
+    );
+    m.start(3, "rhost_read", json!({"host":"gpu","path":path}))?;
+    let read = &m.answer(3)?["result"];
+    assert_eq!(read["content"][0]["text"], "one\ntwo\n");
+    assert_eq!(read["structuredContent"]["data"]["sha256"], data["sha256"]);
+    m.start(
+        4,
+        "rhost_read",
+        json!({"host":"gpu","path":path,"max_bytes":4}),
+    )?;
+    let page = &m.answer(4)?["result"];
+    let next = &page["structuredContent"]["data"]["coverage"]["next_request"];
+    assert_eq!(next["params"]["offset_bytes"], 4);
+    assert_eq!(
+        page["content"][0]["text"],
+        format!("one\n[next_request {next}]")
+    );
+    m.start(5, "rhost_edit", write)?;
+    let failed = &m.answer(5)?["result"];
+    assert_eq!(failed["isError"], true);
+    assert_full_text(failed)?;
+    assert!(failed["structuredContent"]["error"]["recovery"].is_object());
+    m.close()
+}
+
+#[test]
+fn compact_and_debug_images_send_the_payload_once() -> Result<(), String> {
+    let h = Harness::open("mcp-image-text")?;
+    crate::hosts::local_host(&h)?;
+    let path = h.path("image");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n").map_err(|e| e.to_string())?;
+    let mut m = Mcp::open(&h)?;
+    for (id, debug) in [(2, false), (3, true)] {
+        m.start(
+            id,
+            "rhost_read",
+            json!({"host":"gpu","path":path,"format":"image","debug":debug}),
+        )?;
+        let result = &m.answer(id)?["result"];
+        let meta = &result["structuredContent"];
+        assert_eq!(meta["data"]["media_type"], "image/png", "{result}");
+        assert_eq!(result["content"][0]["type"], "image");
+        assert_eq!(result["content"][0]["data"], "iVBORw0KGgo=");
+        assert_eq!(result.to_string().matches("iVBORw0KGgo=").count(), 1);
+        let text = result["content"][1]["text"]
+            .as_str()
+            .ok_or("image metadata")?;
+        let parsed: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        assert_eq!(&parsed, if debug { meta } else { &meta["data"] });
+    }
+    m.close()
+}

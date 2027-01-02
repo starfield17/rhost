@@ -38,9 +38,11 @@ fn local(operation: &str, params: Map<String, Value>) -> Routed {
     }
 }
 
-pub(super) fn route(tool: &str, arguments: Value) -> Result<Routed, String> {
+pub(super) fn route(tool: &str, arguments: Value) -> Result<(Routed, bool), String> {
     let mut fields = Fields::new(arguments)?;
-    match tool {
+    // Presentation belongs to this call only, outside the closed v10 request.
+    let debug = fields.boolean("debug")?.unwrap_or(false);
+    let routed = match tool {
         "rhost_exec" => exec(&mut fields),
         "rhost_run" => run(&mut fields),
         "rhost_read" => read(&mut fields),
@@ -52,7 +54,8 @@ pub(super) fn route(tool: &str, arguments: Value) -> Result<Routed, String> {
         "rhost_tunnel" => tunnel(&mut fields),
         "rhost_admin" => admin(&mut fields),
         _ => Err(format!("unknown tool {tool}")),
-    }
+    }?;
+    Ok((routed, debug))
 }
 
 fn exec(fields: &mut Fields) -> Result<Routed, String> {

@@ -58,7 +58,8 @@ Example `rhost_read` call:
 {"host":"gpu","path":"~/work/project/config.toml","max_bytes":4096}
 ```
 
-- Every response carries the schema-v10 result envelope in `structuredContent`.
+- Everyday calls return compact text (raw output for `exec` and single-file reads; short receipts for writes/patches) alongside the schema-v10 envelope in `structuredContent`. Tool failures always include the full error envelope in text. Pass `debug: true` on a call only when a text-only client needs the full JSON envelope (never inside `rhost request`).
+
 - Image reads return native MCP image items alongside structured metadata (media type and SHA-256).
 - Always inspect completion and partial-result fields before retrying—a successful `exec` or `run` observation can still report a nonzero child exit code.
 - `rhost_brief` reports boot-keyed facts, live activity, and remote instructions (`refresh: true` forces a fresh probe). You rarely need `helper_prepare` manually; `rhost_run` and file tools prepare the helper automatically.
@@ -70,7 +71,7 @@ Select a profile at server startup (restart MCP to change it):
 - `--profile core` (default): the 9 core tools above
 - `--profile admin`: only `rhost_admin`
 - `--profile full`: all 10 tools
-- `--with-output-schema`: attaches compact result-envelope schemas
+- `--with-output-schema`: attaches result-envelope schemas (and emits full JSON text on every call)
 
 Local `policy.toml` rules apply identically across CLI, structured requests, and every MCP profile; see [SAFETY.md](SAFETY.md#local-policy). Note that file reads may prepare the remote helper cache even though they do not mutate user files.
 
